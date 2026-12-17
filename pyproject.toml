@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eduassess-oss"
+version = "0.1.0"
+description = "Open-source AI assessment and gradebook toolkit with teacher-approved AI report comments"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.optional-dependencies]
+django = ["Django>=5.0,<6.0"]
+
+[project.scripts]
+eduassess = "eduassess.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["eduassess*"]
