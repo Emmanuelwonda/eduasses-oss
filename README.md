@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.6.0 builds additively on the v1.0.0
+> **Honest status:** v1.7.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,33 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.7.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Question bank** — staff `question-bank/` (+ CSV import/export,
+  delete) for the school's own MCQ/short/essay questions. Answer
+  keys are staff-only; no question content ships with the package
+  and nothing is presented as exam-board material.
+- **Papers & marking schemes** — assemble a paper at `quizzes/`
+  from (topic, difficulty, count) buckets with a recorded seed
+  (same bank + spec + seed = same paper; shortfalls are listed,
+  never silently padded). Printable paper HTML/PDF never contains
+  answers; the separate marking scheme is labelled STAFF ONLY.
+- **Online quizzes** — off until staff enable them; students have
+  no accounts and sit one attempt with a one-student access code
+  (`quiz/<code>/`, only a hash stored). Time limits are checked
+  server-side, MCQ auto-marks, short/essay stay teacher-marked,
+  and applying a score to a CA component is an explicit, audited
+  staff action — never automatic.
+- **Result SMS text** — staff `sms-results/` (+ CSV) generates
+  per-student summaries with GSM/Unicode segment counts and
+  warnings for the school's own SMS provider. Generation only:
+  nothing is sent, no credentials are held, and the CSV phone
+  column is blank for the school to fill.
+- Details: [docs/question-bank-quizzes-sms.md](docs/question-bank-quizzes-sms.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.6.0
 

@@ -1,0 +1,91 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Quizzes" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Quizzes" %}</h1>
+<p>
+  Assemble a paper from the question bank: give one
+  <code>topic|difficulty|count</code> line per section and a seed.
+  Selection is deterministic for the seed, and if the bank holds
+  fewer questions than a section asks for, nothing is saved and the
+  shortfalls are listed.{% if scoped %} Teacher scope is on: only
+  quizzes for your assigned classes are shown.{% endif %}
+</p>
+
+<h2>Assemble a quiz</h2>
+<form method="post" action="{% url 'eduassess:quiz_list' %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="assemble">
+  <p>
+    <label>Title <input type="text" name="title" value="{{ form.title }}" maxlength="200" required></label>
+    <label>Subject
+      <select name="subject_id" required>
+        <option value="">Choose a subject</option>
+        {% for subject in subjects %}
+          <option value="{{ subject.pk }}"{% if form.subject_id == subject.pk|stringformat:"s" %} selected{% endif %}>{{ subject.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Class
+      <select name="class_id">
+        <option value="">No class</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}"{% if form.class_id == school_class.pk|stringformat:"s" %} selected{% endif %}>{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </p>
+  <p>
+    <label>Session <input type="text" name="session" value="{{ form.session }}" placeholder="2026/2027"></label>
+    <label>Term <input type="text" name="term" value="{{ form.term|default:'Term 1' }}"></label>
+    <label>Seed <input type="number" name="seed" value="{{ form.seed|default:'0' }}"></label>
+    <label>Time limit (minutes, 0 = none)
+      <input type="number" name="time_limit_minutes" min="0" max="720" value="{{ form.time_limit_minutes|default:'0' }}">
+    </label>
+    <label>Maximum attempts
+      <input type="number" name="max_attempts" min="1" value="{{ form.max_attempts|default:'1' }}">
+    </label>
+    <label>CA component (optional)
+      <select name="component_id">
+        <option value="">None</option>
+        {% for component in components %}
+          <option value="{{ component.pk }}"{% if form.component_id == component.pk|stringformat:"s" %} selected{% endif %}>{{ component.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </p>
+  <p>
+    <label>Paper spec (one topic|difficulty|count line per section)<br>
+      <textarea name="spec" rows="4" placeholder="Algebra|easy|5&#10;Algebra|medium|3" required>{{ form.spec }}</textarea>
+    </label>
+  </p>
+  <button type="submit">Assemble quiz</button>
+</form>
+
+<h2>Quizzes ({{ quizzes|length }})</h2>
+{% if quizzes %}
+<table>
+  <caption>Assembled quizzes</caption>
+  <tr>
+    <th scope="col">Title</th><th scope="col">Subject</th>
+    <th scope="col">Class</th><th scope="col">Period</th>
+    <th scope="col">Questions</th><th scope="col">Total marks</th>
+    <th scope="col">Online</th><th scope="col">Max attempts</th>
+  </tr>
+  {% for quiz in quizzes %}
+  <tr>
+    <td><a href="{% url 'eduassess:quiz_detail' quiz.pk %}">{{ quiz.title }}</a></td>
+    <td>{{ quiz.subject.name }}</td>
+    <td>{{ quiz.school_class|default:"-" }}</td>
+    <td>{{ quiz.session }} {{ quiz.term }}</td>
+    <td>{{ quiz.question_count }}</td>
+    <td>{{ quiz.total_marks_value }}</td>
+    <td>{% if quiz.is_online_enabled %}enabled{% else %}off{% endif %}</td>
+    <td>{{ quiz.max_attempts }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No quizzes yet. Assemble one above from the question bank.</p>
+{% endif %}
+{% endblock %}

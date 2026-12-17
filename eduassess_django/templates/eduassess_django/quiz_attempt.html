@@ -1,0 +1,76 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{{ quiz.title }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{{ quiz.title }}</h1>
+<p>
+  {{ quiz.subject.name }} &middot; {{ question_count }} questions
+  &middot; {{ total_marks }} marks
+  {% if quiz.time_limit_minutes %}&middot; time limit {{ quiz.time_limit_minutes }} minutes{% endif %}
+</p>
+<p>Student: <strong>{{ student.full_name }}</strong>. If this is not you, stop and tell your teacher -- do not start the quiz.</p>
+
+{% if status == "issued" %}
+<p>
+  When you press start, the quiz begins{% if quiz.time_limit_minutes %}
+  and the {{ quiz.time_limit_minutes }}-minute time limit starts
+  counting{% endif %}. You can submit only once.
+</p>
+<form method="post" action="">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="start">
+  <button type="submit">Start quiz</button>
+</form>
+{% elif status == "in_progress" %}
+{% if deadline_at %}<p>Deadline: {{ deadline_at }}. Submit before the deadline; late answers are not marked.</p>{% endif %}
+<form method="post" action="">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="submit">
+  {% for question in questions %}
+  <fieldset>
+    <legend>{{ question.order }}. {{ question.text }} ({{ question.marks }} marks)</legend>
+    {% if question.qtype == "mcq" %}
+      {% for option in question.options %}
+      <p>
+        <label>
+          <input type="radio" name="{{ question.field_name }}" value="{{ option.letter }}">
+          {{ option.letter }}. {{ option.text }}
+        </label>
+      </p>
+      {% endfor %}
+    {% elif question.qtype == "essay" %}
+      <p>
+        <label>Your answer<br>
+          <textarea name="{{ question.field_name }}" rows="6"></textarea>
+        </label>
+      </p>
+    {% else %}
+      <p>
+        <label>Your answer
+          <input type="text" name="{{ question.field_name }}">
+        </label>
+      </p>
+    {% endif %}
+  </fieldset>
+  {% endfor %}
+  <p><button type="submit">Submit answers</button></p>
+</form>
+{% elif status == "submitted" %}
+<p>
+  Your answers were submitted. Multiple-choice questions are marked
+  automatically; the remaining questions are waiting for your
+  teacher to mark them. Check this page again later for your score.
+</p>
+{% elif status == "marked" %}
+<p>
+  Your quiz is fully marked. Score:
+  <strong>{{ attempt.total_score }}/{{ attempt.max_score }}</strong>.
+</p>
+{% elif status == "expired" %}
+<p>
+  This attempt has expired: the time limit passed before the
+  answers were submitted, so they were not marked. Ask your
+  teacher if you may try again.
+</p>
+{% endif %}
+{% endblock %}

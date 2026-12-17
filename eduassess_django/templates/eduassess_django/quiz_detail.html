@@ -1,0 +1,163 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{{ quiz.title }} - {% trans "Quizzes" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{{ quiz.title }}</h1>
+<p>
+  {{ quiz.subject.name }}{% if quiz.school_class %} &middot; {{ quiz.school_class }}{% endif %}
+  &middot; {{ quiz.session }} {{ quiz.term }}
+  &middot; {{ question_count }} questions, {{ total_marks }} marks
+  &middot; seed {{ quiz.seed }}
+  &middot; {% if quiz.time_limit_minutes %}time limit {{ quiz.time_limit_minutes }} minutes{% else %}no time limit{% endif %}
+  &middot; maximum {{ quiz.max_attempts }} attempt(s) per student
+  {% if quiz.component %}&middot; CA component: {{ quiz.component.name }}{% endif %}
+</p>
+<p>
+  <strong>Staff only:</strong> this page and the marking scheme show
+  answers. Do not give them to students.
+</p>
+<p>
+  <a href="{% url 'eduassess:quiz_paper' quiz.pk %}">Printable question paper (HTML)</a>
+  <a href="{% url 'eduassess:quiz_paper_pdf' quiz.pk %}">Question paper (PDF)</a>
+  <a href="{% url 'eduassess:quiz_scheme' quiz.pk %}">Marking scheme (HTML, staff only)</a>
+  <a href="{% url 'eduassess:quiz_scheme_pdf' quiz.pk %}">Marking scheme (PDF, staff only)</a>
+</p>
+
+<h2>Online attempts</h2>
+<p>
+  Online attempts are currently
+  <strong>{% if quiz.is_online_enabled %}enabled{% else %}disabled{% endif %}</strong>.
+  A student opens their own attempt with a one-student access code;
+  only the code's hash is stored, so a lost code cannot be shown
+  again -- issue a new one instead.
+</p>
+<form method="post" action="{% url 'eduassess:quiz_detail' quiz.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="toggle_online">
+  <button type="submit">{% if quiz.is_online_enabled %}Disable{% else %}Enable{% endif %} online attempts</button>
+</form>
+
+{% if issued_codes %}
+<h2>Access codes (shown once)</h2>
+<p>
+  Copy these now and give each student only their own code. They
+  cannot be shown again.
+</p>
+<table>
+  <caption>Newly issued access codes</caption>
+  <tr><th scope="col">Student</th><th scope="col">Access code</th></tr>
+  {% for student, code in issued_codes %}
+  <tr><td>{{ student.full_name }} ({{ student.student_id }})</td><td><code>{{ code }}</code></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h2>Issue access codes</h2>
+{% if quiz.school_class %}
+<form method="post" action="{% url 'eduassess:quiz_detail' quiz.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="issue_codes">
+  <p>
+    <button type="submit">Issue a code for every active student in {{ quiz.school_class }}</button>
+    (students already at the attempt limit are skipped)
+  </p>
+</form>
+{% else %}
+<p>This quiz has no class, so codes are issued one student at a time.</p>
+{% endif %}
+<form method="post" action="{% url 'eduassess:quiz_detail' quiz.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="issue_code">
+  <p>
+    <label>Student
+      <select name="student_id" required>
+        <option value="">Choose a student</option>
+        {% for student in students %}
+          <option value="{{ student.pk }}">{{ student.full_name }} ({{ student.student_id }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Issue one code</button>
+  </p>
+</form>
+
+<h2>Questions (staff only, with answers)</h2>
+<table>
+  <caption>Quiz questions in order</caption>
+  <tr>
+    <th scope="col">#</th><th scope="col">Topic</th>
+    <th scope="col">Type</th><th scope="col">Question</th>
+    <th scope="col">Options</th><th scope="col">Answer</th>
+    <th scope="col">Marks</th>
+  </tr>
+  {% for row in quiz_questions %}
+  <tr>
+    <td>{{ row.order }}</td>
+    <td>{{ row.question.topic }} ({{ row.question.difficulty }})</td>
+    <td>{{ row.qtype }}</td>
+    <td>{{ row.question.text }}{% if row.question.explanation %}<br><em>{{ row.question.explanation }}</em>{% endif %}</td>
+    <td>{{ row.question.options|join:" | " }}</td>
+    <td>{{ row.correct_answer }}</td>
+    <td>{{ row.marks }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+<h2>Attempts ({{ attempts|length }})</h2>
+{% if attempt_rows %}
+<table>
+  <caption>Student attempts</caption>
+  <tr>
+    <th scope="col">Student</th><th scope="col">Status</th>
+    <th scope="col">Auto score</th><th scope="col">Manual score</th>
+    <th scope="col">Total</th><th scope="col">CA component</th>
+  </tr>
+  {% for row in attempt_rows %}
+  <tr>
+    <td>{{ row.attempt.student.full_name }} ({{ row.attempt.student.student_id }})</td>
+    <td>{{ row.attempt.get_status_display }}</td>
+    <td>{{ row.attempt.auto_score|default_if_none:"-" }}</td>
+    <td>{{ row.attempt.manual_score|default_if_none:"-" }}</td>
+    <td>{% if row.attempt.total_score is None %}-{% else %}{{ row.attempt.total_score }}/{{ row.attempt.max_score }}{% endif %}</td>
+    <td>
+      {% if row.attempt.component_applied_at %}
+        applied {{ row.attempt.component_applied_at }}
+      {% elif row.can_apply %}
+        <form method="post" action="{% url 'eduassess:quiz_attempt_apply' quiz.pk row.attempt.pk %}">
+          {% csrf_token %}
+          <button type="submit">Apply to {{ quiz.component.name }}</button>
+        </form>
+      {% elif quiz.component %}
+        not applied
+      {% else %}
+        -
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+
+{% for row in attempt_rows %}
+  {% if row.needs_marking %}
+  <h3>Mark {{ row.attempt.student.full_name }} ({{ row.attempt.student.student_id }})</h3>
+  <form method="post" action="{% url 'eduassess:quiz_attempt_mark' quiz.pk row.attempt.pk %}">
+    {% csrf_token %}
+    {% for manual in row.manual_rows %}
+    <p>
+      <strong>{{ manual.quiz_question.order }}. {{ manual.quiz_question.question.text }}</strong>
+      ({{ manual.quiz_question.marks }} marks)<br>
+      Student answer: {{ manual.answer|default:"(blank)" }}<br>
+      Model answer: {{ manual.quiz_question.correct_answer }}<br>
+      <label>Mark
+        <input type="number" name="mark_{{ manual.quiz_question.pk }}" step="any" min="0" max="{{ manual.quiz_question.marks }}" value="{{ manual.mark }}">
+      </label>
+    </p>
+    {% endfor %}
+    <button type="submit">Save marks</button>
+  </form>
+  {% endif %}
+{% endfor %}
+{% else %}
+<p>No attempts yet. Issue access codes above.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,158 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Question bank" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Question bank" %}</h1>
+<p>
+  <strong>Staff only:</strong> this page shows answer keys. Questions
+  are the school's own (typed in or imported from the school's CSV);
+  EduAssess ships no question content.
+</p>
+
+<form method="get" action="{% url 'eduassess:question_bank' %}">
+  <p>
+    <label>Subject
+      <select name="subject_id">
+        <option value="">All subjects</option>
+        {% for subject in subjects %}
+          <option value="{{ subject.pk }}"{% if subject.pk == filters.subject_id %} selected{% endif %}>{{ subject.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Topic
+      <select name="topic">
+        <option value="">All topics</option>
+        {% for topic in topics %}
+          <option value="{{ topic }}"{% if topic == filters.topic %} selected{% endif %}>{{ topic }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Difficulty
+      <select name="difficulty">
+        <option value="">Any</option>
+        {% for difficulty in difficulties %}
+          <option value="{{ difficulty }}"{% if difficulty == filters.difficulty %} selected{% endif %}>{{ difficulty }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="type">
+        <option value="">Any</option>
+        {% for qtype in qtypes %}
+          <option value="{{ qtype }}"{% if qtype == filters.type %} selected{% endif %}>{{ qtype }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Search <input type="text" name="q" value="{{ filters.q }}"></label>
+    <button type="submit">Show</button>
+  </p>
+</form>
+<p>
+  <a href="{% url 'eduassess:question_bank_export' %}{% if export_query %}?{{ export_query }}{% endif %}">Export these questions as CSV</a>
+  (staff-only export: answer keys are included).
+</p>
+
+<h2>Add a question</h2>
+<form method="post" action="{% url 'eduassess:question_bank' %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="create">
+  <p>
+    <label>Subject
+      <select name="subject_id" required>
+        <option value="">Choose a subject</option>
+        {% for subject in subjects %}
+          <option value="{{ subject.pk }}"{% if form.subject_id == subject.pk|stringformat:"s" %} selected{% endif %}>{{ subject.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Topic <input type="text" name="topic" value="{{ form.topic }}" maxlength="200" required></label>
+    <label>Difficulty
+      <select name="difficulty">
+        {% for difficulty in difficulties %}
+          <option value="{{ difficulty }}"{% if form.difficulty == difficulty %} selected{% endif %}>{{ difficulty }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Type
+      <select name="qtype">
+        {% for qtype in qtypes %}
+          <option value="{{ qtype }}"{% if form.qtype == qtype %} selected{% endif %}>{{ qtype }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Marks <input type="number" name="marks" step="any" min="0" value="{{ form.marks|default:'1' }}"></label>
+  </p>
+  <p>
+    <label>Question text<br>
+      <textarea name="text" rows="3" required>{{ form.text }}</textarea>
+    </label>
+  </p>
+  <p>
+    <label>Options (multiple choice only, one per line)<br>
+      <textarea name="options" rows="4">{{ form.options }}</textarea>
+    </label>
+  </p>
+  <p>
+    <label>Answer key (option letter for multiple choice; model answer for short/essay)<br>
+      <textarea name="answer_key" rows="2">{{ form.answer_key }}</textarea>
+    </label>
+  </p>
+  <p>
+    <label>Explanation (staff only)<br>
+      <textarea name="explanation" rows="2">{{ form.explanation }}</textarea>
+    </label>
+  </p>
+  <button type="submit">Add question</button>
+</form>
+
+<h2>Import questions from CSV</h2>
+<p>
+  Header row: subject,topic,difficulty,type,question,options,answer,marks,explanation
+  (multiple-choice options separated by |). Rows naming a subject
+  that does not exist yet are reported and skipped; subjects are
+  never created silently by an import.
+</p>
+<form method="post" action="{% url 'eduassess:question_bank' %}" enctype="multipart/form-data">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="import">
+  <p>
+    <label>CSV file <input type="file" name="file" accept=".csv" required></label>
+    <button type="submit">Import questions</button>
+  </p>
+</form>
+
+<h2>Questions ({{ questions|length }})</h2>
+{% if questions %}
+<table>
+  <caption>Question bank with answer keys (staff only)</caption>
+  <tr>
+    <th scope="col">Subject</th><th scope="col">Topic</th>
+    <th scope="col">Difficulty</th><th scope="col">Type</th>
+    <th scope="col">Question</th><th scope="col">Options</th>
+    <th scope="col">Answer key</th><th scope="col">Marks</th>
+    <th scope="col">Active</th><th scope="col"></th>
+  </tr>
+  {% for question in questions %}
+  <tr>
+    <td>{{ question.subject.name }}</td>
+    <td>{{ question.topic }}</td>
+    <td>{{ question.difficulty }}</td>
+    <td>{{ question.qtype }}</td>
+    <td>{{ question.text }}{% if question.explanation %}<br><em>{{ question.explanation }}</em>{% endif %}</td>
+    <td>{{ question.options|join:" | " }}</td>
+    <td>{{ question.answer_key }}</td>
+    <td>{{ question.marks }}</td>
+    <td>{% if question.is_active %}yes{% else %}no{% endif %}</td>
+    <td>
+      <form method="post" action="{% url 'eduassess:question_delete' question.pk %}">
+        {% csrf_token %}
+        <button type="submit">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No questions match. Add one above or import a CSV.</p>
+{% endif %}
+{% endblock %}

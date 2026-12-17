@@ -1,6 +1,6 @@
 # Documentation index
 
-EduAssess OSS v1.5.0 builds additively on the v1.0.0 code/API
+EduAssess OSS v1.7.0 builds additively on the v1.0.0 code/API
 stability release. It is built and
 tested with synthetic data only, has no live school users yet, and the
 AI comment feature defaults to a labelled mock provider — see the
@@ -69,6 +69,13 @@ AI comment feature defaults to a labelled mock provider — see the
   host-configured `dispatch_outbox` email command (dry-run by
   default), and the staff data-quality dashboard with denominators
   (v1.6.0).
+- [Question bank, quizzes & result SMS](question-bank-quizzes-sms.md)
+  — staff-only answer keys and CSV format, deterministic paper
+  assembly with separate STAFF ONLY marking schemes, online
+  quizzes by one-student access code (no student accounts,
+  server-checked time limit, teacher-marked short/essay), and
+  generation-only result SMS text with GSM/Unicode segment
+  warnings (v1.7.0).
 - [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
   table, HTTPS and guardian-link notes, backups.
 

@@ -5,6 +5,63 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0–1.6.0 additions. With no questions entered
+and online quizzes not enabled, behaviour is exactly as before.
+Still synthetic data only, mock AI provider by default, no live
+school users or pilot, and no real-provider evaluation yet
+(issue #4). No question content ships with the package and
+nothing is presented as exam-board material. See
+docs/question-bank-quizzes-sms.md.
+
+### Added
+- Question bank (core `eduassess.question_bank`: `BankQuestion`,
+  `validate_question`, `parse_questions_csv`,
+  `export_questions_csv`, zero-dependency; Django `Question`
+  model, migration `0015`). Staff `question-bank/` with CSV
+  import (MCQ options separated by `|`, answer by letter or exact
+  option text, per-line errors with valid rows still importing),
+  staff-only CSV export including answer keys (formula-escaped),
+  and delete. Answer keys/model answers are staff-only data and
+  never reach student/guardian surfaces except as question text
+  and options on a quiz attempt.
+- Paper assembly and marking schemes (core `assemble_paper`,
+  `mark_mcq`, paper/scheme HTML/PDF renderers; Django `Quiz` +
+  `QuizQuestion` models). Deterministic selection for a recorded
+  seed; insufficient buckets raise/list every shortfall instead
+  of silently padding from the wrong topic/difficulty; no
+  duplicate questions on a paper. Marks/type/correct answer are
+  snapshotted at assembly. `quizzes/` (+ detail, `paper/`,
+  `paper.pdf`, `scheme/`, `scheme.pdf`): the paper never contains
+  answers or explanations, the scheme is labelled STAFF ONLY.
+- Online quizzes (Django `QuizAttempt` model): off until staff
+  enable them; students have no accounts and sit one attempt per
+  one-student access code at `quiz/<code>/` (only the code hash
+  is stored, shown once at issue). Optional time limit enforced
+  server-side; MCQ auto-marked on submission; short/essay answers
+  stay pending until teacher marking
+  (`quizzes/<pk>/attempts/<id>/mark/`). Applying a score to a CA
+  component (`quizzes/<pk>/attempts/<id>/apply-component/`) is
+  an explicit, audited staff action, never automatic.
+- Result SMS text generation (core `eduassess.sms_text`:
+  `gsm_septets`, `sms_segments`, `format_result_sms`,
+  `result_sms_csv`). Staff `sms-results/` + CSV: per-student
+  average/position/verification-code summaries fitted to a
+  segment limit, `₦` and curly punctuation transliterated to
+  stay GSM, Unicode names warned about (70/67-char segments).
+  Generation only — nothing is sent, no provider credentials are
+  held, and the CSV `phone` column is blank for the school to
+  fill from its own records.
+- Additive backup sections `questions`, `quizzes`,
+  `quiz_questions` and `quiz_attempts` (older backups restore
+  unchanged; quiz access-code hashes are excluded).
+
+### Changed
+- Version 1.7.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.7.x.
+
 ## [1.6.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

@@ -11,7 +11,8 @@ from .models import (
     AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
     DomainRating, GuardianAccessLink, GuardianProfile,
     ModerationRecord, NotificationOutbox, PromotionDecision,
-    PromotionRecord, Remark, ReportRelease, SchoolClass,
+    PromotionRecord, Question, Quiz, QuizAttempt, QuizQuestion,
+    Remark, ReportRelease, SchoolClass,
     SchoolSettings, Score, Student, StudentSubjectRegistration,
     Subject, TeacherAssignment,
 )
@@ -418,3 +419,91 @@ class ExamSlotAdmin(admin.ModelAdmin):
     autocomplete_fields = ("school_class", "subject", "created_by")
     readonly_fields = ("created_at", "updated_at")
     ordering = ("exam_date", "start_time", "school_class__name")
+
+
+@admin.register(Question)
+class QuestionAdmin(admin.ModelAdmin):
+    # Question-bank rows (v1.7). STAFF ONLY: answer_key is the MCQ
+    # letter or model answer, so this admin (like the question-bank
+    # page) must never be exposed to students/guardians. Validation
+    # is the model's clean(), which runs the core validator.
+    list_display = (
+        "subject", "topic", "difficulty", "qtype", "marks",
+        "is_active", "updated_at",
+    )
+    list_filter = ("subject", "difficulty", "qtype", "is_active")
+    search_fields = ("text", "topic", "subject__name")
+    autocomplete_fields = ("subject", "created_by")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("subject__name", "topic", "difficulty", "id")
+
+
+@admin.register(Quiz)
+class QuizAdmin(admin.ModelAdmin):
+    # Assembled quizzes (v1.7); staff normally assemble these on
+    # the quizzes page so selection stays seed-deterministic and
+    # audited. The admin is an inspection/correction surface.
+    list_display = (
+        "title", "subject", "school_class", "session", "term",
+        "is_online_enabled", "max_attempts", "time_limit_minutes",
+        "created_at",
+    )
+    list_filter = ("session", "term", "subject", "is_online_enabled")
+    search_fields = ("title", "subject__name", "school_class__name")
+    autocomplete_fields = (
+        "subject", "school_class", "component", "created_by",
+    )
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("-created_at", "-id")
+
+
+@admin.register(QuizQuestion)
+class QuizQuestionAdmin(admin.ModelAdmin):
+    # Snapshotted quiz questions (v1.7), read-only: marks and
+    # correct_answer were copied at assembly time so later bank
+    # edits cannot change a paper or a marked attempt, and editing
+    # them here would break that guarantee. correct_answer is
+    # staff-only, like the bank answer key.
+    list_display = ("quiz", "order", "question", "qtype", "marks")
+    list_filter = ("qtype",)
+    search_fields = ("quiz__title", "question__text", "question__topic")
+    autocomplete_fields = ("quiz", "question")
+    readonly_fields = (
+        "quiz", "question", "order", "qtype", "marks",
+        "correct_answer",
+    )
+    ordering = ("quiz", "order", "id")
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(QuizAttempt)
+class QuizAttemptAdmin(admin.ModelAdmin):
+    # Online attempts (v1.7). Codes are issued on the quiz page so
+    # the raw code is shown once; only its hash exists here and it
+    # is read-only, as are the recorded answers and scores (teacher
+    # marking goes through the quiz page so it stays audited).
+    list_display = (
+        "student", "quiz", "status", "auto_score", "manual_score",
+        "total_score", "max_score", "submitted_at",
+        "component_applied_at", "created_at",
+    )
+    list_filter = ("status", "quiz__subject", "quiz__term")
+    search_fields = (
+        "student__student_id", "student__full_name", "quiz__title",
+    )
+    autocomplete_fields = (
+        "quiz", "student", "marked_by", "component_applied_by",
+        "issued_by",
+    )
+    readonly_fields = (
+        "access_code_hash", "answers", "manual_marks", "auto_score",
+        "manual_score", "total_score", "max_score", "started_at",
+        "deadline_at", "submitted_at", "component_applied_at",
+        "created_at", "updated_at",
+    )
+    ordering = ("quiz", "student__full_name", "id")
+
+    def has_add_permission(self, request):
+        return False

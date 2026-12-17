@@ -1775,3 +1775,278 @@ class ExamSlot(models.Model):
             f"{self.exam_date} {self.start_time:%H:%M} "
             f"({self.duration_minutes} min, {period})"
         )
+
+
+# ---------------------------------------------------------------------------
+# v1.7: question bank, quizzes and online attempts
+# ---------------------------------------------------------------------------
+
+class Question(models.Model):
+    """One question-bank question (v1.7). Staff-only data.
+
+    The row carries its answer key (MCQ letter, or the model
+    answer/marking notes for short/essay), so it must never reach
+    guardian/student surfaces except through a quiz attempt, which
+    renders text/options only. Validation rules live in the core
+    (``eduassess.question_bank.validate_question``) so CSV import,
+    the staff page and the admin cannot drift apart. No question
+    content ships with the app; every row is the school's own.
+    """
+
+    DIFFICULTY_CHOICES = [
+        ("easy", "Easy"), ("medium", "Medium"), ("hard", "Hard"),
+    ]
+    TYPE_CHOICES = [
+        ("mcq", "Multiple choice"), ("short", "Short answer"),
+        ("essay", "Essay"),
+    ]
+
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="questions"
+    )
+    topic = models.CharField(max_length=200)
+    difficulty = models.CharField(
+        max_length=10, choices=DIFFICULTY_CHOICES, default="medium"
+    )
+    qtype = models.CharField(
+        max_length=10, choices=TYPE_CHOICES, default="mcq"
+    )
+    text = models.TextField()
+    options = models.JSONField(default=list, blank=True)
+    answer_key = models.TextField(blank=True, default="")
+    explanation = models.TextField(blank=True, default="")
+    marks = models.FloatField(default=1.0)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_questions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["subject__name", "topic", "difficulty", "id"]
+        indexes = [
+            models.Index(
+                fields=["subject", "topic", "difficulty", "is_active"],
+                name="edu_question_bucket_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(marks__gt=0),
+                name="eduassess_question_marks_positive",
+            ),
+        ]
+
+    def to_core(self):
+        from eduassess.question_bank import BankQuestion
+
+        return BankQuestion(
+            subject=self.subject.name, topic=self.topic,
+            difficulty=self.difficulty, qtype=self.qtype,
+            text=self.text, options=tuple(self.options or ()),
+            answer_key=self.answer_key, marks=self.marks,
+            explanation=self.explanation, id=self.pk,
+        )
+
+    def clean(self):
+        super().clean()
+        from eduassess.question_bank import (
+            normalise_answer_key, validate_question,
+        )
+
+        if not self.subject_id:
+            return
+        core = self.to_core()
+        errors = validate_question(core)
+        if errors:
+            raise ValidationError({"__all__": errors})
+        # Store the canonical key (MCQ letter) so marking never
+        # depends on how the key was typed.
+        self.answer_key = normalise_answer_key(
+            self.qtype, self.answer_key, self.options or ()
+        )
+
+    def __str__(self):
+        return (
+            f"{self.subject} / {self.topic} ({self.difficulty}, "
+            f"{self.qtype}): {self.text[:60]}"
+        )
+
+
+class Quiz(models.Model):
+    """An assembled paper/quiz (v1.7).
+
+    Created by assembling bank questions per a topic/difficulty
+    spec with a recorded seed (deterministic selection). The
+    printable paper and the staff-only marking scheme render from
+    the snapshotted :class:`QuizQuestion` rows. Online attempts
+    are off until staff enable them (``is_online_enabled``);
+    ``component`` optionally names the CA component an attempt's
+    score may be applied to -- only by an explicit, audited staff
+    action, never automatically.
+    """
+
+    title = models.CharField(max_length=200)
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="quizzes"
+    )
+    school_class = models.ForeignKey(
+        SchoolClass, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="quizzes",
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(
+        max_length=20, blank=True, default=DEFAULT_SESSION
+    )
+    seed = models.IntegerField(default=0)
+    time_limit_minutes = models.PositiveIntegerField(
+        default=0,
+        help_text="0 = no time limit. Enforced server-side.",
+    )
+    is_online_enabled = models.BooleanField(default=False)
+    max_attempts = models.PositiveIntegerField(default=1)
+    component = models.ForeignKey(
+        AssessmentComponent, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="quizzes",
+        help_text=(
+            "Optional CA component an attempt score may be "
+            "applied to by explicit staff action."
+        ),
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_quizzes",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(max_attempts__gte=1),
+                name="eduassess_quiz_max_attempts_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(time_limit_minutes__lte=720),
+                name="eduassess_quiz_time_limit_range",
+            ),
+        ]
+
+    @property
+    def total_marks(self):
+        return round(
+            sum(row.marks for row in self.quiz_questions.all()), 2
+        )
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return f"{self.title} ({self.subject}, {period})"
+
+
+class QuizQuestion(models.Model):
+    """One question on a quiz, with marking facts snapshotted.
+
+    ``marks``/``correct_answer``/``qtype`` are copied from the bank
+    question at assembly time, so later bank edits cannot change
+    a paper already printed or an attempt already marked.
+    ``correct_answer`` is staff-only, like the bank key.
+    """
+
+    quiz = models.ForeignKey(
+        Quiz, on_delete=models.CASCADE, related_name="quiz_questions"
+    )
+    question = models.ForeignKey(
+        Question, on_delete=models.PROTECT,
+        related_name="quiz_questions",
+    )
+    order = models.PositiveIntegerField(default=0)
+    qtype = models.CharField(max_length=10, default="mcq")
+    marks = models.FloatField(default=1.0)
+    correct_answer = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["order", "id"]
+        unique_together = [("quiz", "question")]
+
+    def __str__(self):
+        return f"{self.quiz} Q{self.order}: {self.question_id}"
+
+
+class QuizAttempt(models.Model):
+    """One student's attempt at a quiz (v1.7).
+
+    Students have no accounts: staff issue a one-student access
+    code, only its SHA-256 hash is stored (shown once at issue,
+    like guardian links), and the code opens exactly this attempt
+    and nothing else. MCQ answers auto-mark on submission;
+    short/essay answers stay ``pending`` until a teacher records
+    marks. The deadline is computed and checked server-side.
+    """
+
+    STATUS_CHOICES = [
+        ("issued", "Code issued, not started"),
+        ("in_progress", "In progress"),
+        ("submitted", "Submitted, awaiting teacher marking"),
+        ("marked", "Fully marked"),
+        ("expired", "Expired (deadline passed)"),
+    ]
+
+    quiz = models.ForeignKey(
+        Quiz, on_delete=models.CASCADE, related_name="attempts"
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE,
+        related_name="quiz_attempts",
+    )
+    access_code_hash = models.CharField(max_length=64, unique=True)
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="issued"
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    deadline_at = models.DateTimeField(null=True, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    answers = models.JSONField(default=dict, blank=True)
+    manual_marks = models.JSONField(default=dict, blank=True)
+    auto_score = models.FloatField(null=True, blank=True)
+    manual_score = models.FloatField(null=True, blank=True)
+    total_score = models.FloatField(null=True, blank=True)
+    max_score = models.FloatField(default=0)
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_marked_attempts",
+    )
+    component_applied_at = models.DateTimeField(null=True, blank=True)
+    component_applied_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_applied_attempts",
+    )
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_issued_attempts",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["quiz", "student__full_name", "id"]
+        indexes = [
+            models.Index(
+                fields=["quiz", "student"],
+                name="edu_attempt_quiz_student_idx",
+            ),
+            models.Index(
+                fields=["quiz", "status"],
+                name="edu_attempt_quiz_status_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.student} - {self.quiz} ({self.status})"

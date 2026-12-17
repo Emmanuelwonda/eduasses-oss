@@ -19,6 +19,8 @@ tuple; a limit of ``0`` disables that bucket):
 * ``EDUASSESS_RATE_LIMIT_GENERATE`` -- default ``"20/60"``
 * ``EDUASSESS_RATE_LIMIT_VERIFY`` -- default ``"20/60"`` (report
   verification-code checks, v1.1)
+* ``EDUASSESS_RATE_LIMIT_QUIZ`` -- default ``"30/60"`` (public
+  quiz-attempt code page, v1.7)
 * ``EDUASSESS_TRUST_PROXY`` -- default ``False``
 
 Failure mode: **fail-open**. If the cache backend errors (or Django's
@@ -48,6 +50,7 @@ DEFAULT_RATE_LIMITS = {
     "EDUASSESS_RATE_LIMIT_API_AUTH_FAILURES": (10, 60),
     "EDUASSESS_RATE_LIMIT_GENERATE": (20, 60),
     "EDUASSESS_RATE_LIMIT_VERIFY": (20, 60),
+    "EDUASSESS_RATE_LIMIT_QUIZ": (30, 60),
 }
 
 _MISSING = object()

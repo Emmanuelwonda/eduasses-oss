@@ -3530,6 +3530,8 @@ BACKUP_SCHEMA_VERSION = 1
 BACKUP_EXCLUDED = [
     "api_keys (key hashes and prefixes are never exported)",
     "guardian_access_links (token hashes are never exported)",
+    "quiz_attempt access-code hashes (never exported; attempt "
+    "codes must be reissued after a restore)",
     "notification_outbox (recipients and message bodies are not exported)",
     "user accounts and passwords (usernames only, for teacher "
     "assignments and guardian profiles; restore re-links to existing "
@@ -3569,6 +3571,14 @@ BACKUP_SECTIONS = (
     # v1.6 exam timetable slots (natural keys). Old backups without
     # this section still restore unchanged.
     "exam_slots",
+    # v1.7 question bank, quizzes, snapshotted quiz questions and
+    # attempts (natural keys). Answer keys ARE included: a backup
+    # is a staff-only whole-school export, so store it like one.
+    # Attempt access-code hashes are excluded (see BACKUP_EXCLUDED);
+    # restored attempts get a fresh hash of an unknown code, so old
+    # codes never work after a restore and must be reissued. Old
+    # backups without these sections still restore unchanged.
+    "questions", "quizzes", "quiz_questions", "quiz_attempts",
     "school_settings", "audit",
 )
 
@@ -3592,7 +3602,8 @@ def export_backup(include_audit: bool = True) -> dict:
         Announcement, AssessmentComponent, Attendance,
         AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
         DomainRating, ExamSlot, GuardianProfile, ModerationRecord,
-        PromotionDecision, PromotionRecord, Remark, ReportRelease,
+        PromotionDecision, PromotionRecord, Question, Quiz,
+        QuizAttempt, QuizQuestion, Remark, ReportRelease,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
@@ -3923,6 +3934,97 @@ def export_backup(include_audit: bool = True) -> dict:
                 "school_class", "subject"
             )
         ],
+        # v1.7: answer keys included (staff-only whole-school
+        # export); attempt access-code hashes excluded, so codes
+        # must be reissued after a restore.
+        "questions": [
+            {
+                "subject_name": row.subject.name,
+                "topic": row.topic,
+                "difficulty": row.difficulty,
+                "qtype": row.qtype,
+                "text": row.text,
+                "options": list(row.options or []),
+                "answer_key": row.answer_key,
+                "explanation": row.explanation,
+                "marks": row.marks,
+                "is_active": row.is_active,
+            }
+            for row in Question.objects.select_related("subject")
+        ],
+        "quizzes": [
+            {
+                "title": row.title,
+                "subject_name": row.subject.name,
+                "class_name": (
+                    row.school_class.name if row.school_class_id else ""
+                ),
+                "class_academic_year": (
+                    row.school_class.academic_year
+                    if row.school_class_id else ""
+                ),
+                "term": row.term,
+                "session": row.session,
+                "seed": row.seed,
+                "time_limit_minutes": row.time_limit_minutes,
+                "is_online_enabled": row.is_online_enabled,
+                "max_attempts": row.max_attempts,
+                "component_name": (
+                    row.component.name if row.component_id else ""
+                ),
+            }
+            for row in Quiz.objects.select_related(
+                "subject", "school_class", "component"
+            )
+        ],
+        "quiz_questions": [
+            {
+                "quiz_title": row.quiz.title,
+                "quiz_subject_name": row.quiz.subject.name,
+                "quiz_term": row.quiz.term,
+                "quiz_session": row.quiz.session,
+                "question_subject_name": row.question.subject.name,
+                "question_topic": row.question.topic,
+                "question_text": row.question.text,
+                "order": row.order,
+                "qtype": row.qtype,
+                "marks": row.marks,
+                "correct_answer": row.correct_answer,
+            }
+            for row in QuizQuestion.objects.select_related(
+                "quiz", "quiz__subject", "question",
+                "question__subject",
+            ).order_by("quiz", "order", "id")
+        ],
+        "quiz_attempts": [
+            {
+                "quiz_title": row.quiz.title,
+                "quiz_subject_name": row.quiz.subject.name,
+                "quiz_term": row.quiz.term,
+                "quiz_session": row.quiz.session,
+                "student_id": row.student.student_id,
+                "status": row.status,
+                "answers": dict(row.answers or {}),
+                "manual_marks": dict(row.manual_marks or {}),
+                "auto_score": row.auto_score,
+                "manual_score": row.manual_score,
+                "total_score": row.total_score,
+                "max_score": row.max_score,
+                "started_at": _iso_or_none(row.started_at),
+                "deadline_at": _iso_or_none(row.deadline_at),
+                "submitted_at": _iso_or_none(row.submitted_at),
+                "component_applied_at": _iso_or_none(
+                    row.component_applied_at
+                ),
+                # Part of the restore natural key: two unsubmitted
+                # attempts for one student/quiz are otherwise
+                # indistinguishable (their codes are excluded).
+                "created_at": _iso_or_none(row.created_at),
+            }
+            for row in QuizAttempt.objects.select_related(
+                "quiz", "quiz__subject", "student"
+            ).order_by("quiz", "student__full_name", "id")
+        ],
         "audit": [
             {
                 "action": row.action,
@@ -4031,7 +4133,8 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
         Announcement, AssessmentComponent, Attendance,
         AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
         DomainRating, ExamSlot, GuardianProfile, ModerationRecord,
-        PromotionDecision, PromotionRecord, Remark, ReportRelease,
+        PromotionDecision, PromotionRecord, Question, Quiz,
+        QuizAttempt, QuizQuestion, Remark, ReportRelease,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
@@ -4193,6 +4296,48 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 "school_class__academic_year", "subject__name",
                 "term", "session", "exam_date", "start_time",
                 "duration_minutes", "venue", "invigilator",
+            )
+        },
+        "questions": {
+            (subject, topic, difficulty, qtype, text)
+            for subject, topic, difficulty, qtype, text in
+            Question.objects.values_list(
+                "subject__name", "topic", "difficulty", "qtype",
+                "text",
+            )
+        },
+        "quizzes": {
+            (title, subject, term, session)
+            for title, subject, term, session in
+            Quiz.objects.values_list(
+                "title", "subject__name", "term", "session"
+            )
+        },
+        "quiz_questions": {
+            (
+                (quiz_title, quiz_subject, quiz_term, quiz_session),
+                (question_subject, question_topic, question_text),
+            )
+            for (quiz_title, quiz_subject, quiz_term, quiz_session,
+                 question_subject, question_topic, question_text) in
+            QuizQuestion.objects.values_list(
+                "quiz__title", "quiz__subject__name", "quiz__term",
+                "quiz__session", "question__subject__name",
+                "question__topic", "question__text",
+            )
+        },
+        "quiz_attempts": {
+            (
+                (quiz_title, quiz_subject, quiz_term, quiz_session),
+                student_id, _iso_or_none(submitted_at),
+                _iso_or_none(created_at),
+            )
+            for (quiz_title, quiz_subject, quiz_term, quiz_session,
+                 student_id, submitted_at, created_at) in
+            QuizAttempt.objects.values_list(
+                "quiz__title", "quiz__subject__name", "quiz__term",
+                "quiz__session", "student__student_id",
+                "submitted_at", "created_at",
             )
         },
         "audit": {
@@ -5239,6 +5384,418 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 # matches (get_or_create would raise on duplicates).
                 if not ExamSlot.objects.filter(**slot_kwargs).exists():
                     ExamSlot.objects.create(**slot_kwargs)
+        # -- v1.7 question bank / quizzes (absent in old backups) ----
+        # Answer keys restore as recorded (staff-only export).
+        # Attempt access-code hashes are never in the backup:
+        # restored attempts get a fresh hash of an unknown code, so
+        # old codes never work after a restore.
+        import hashlib as _hashlib
+        import secrets as _secrets
+
+        from eduassess.question_bank import (
+            BankQuestion as _BankQuestion,
+            normalise_answer_key as _normalise_answer_key,
+            validate_question as _validate_question,
+        )
+
+        def _raw_text(record, key):
+            value = record.get(key, "")
+            if value is None:
+                return ""
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be a string")
+            return value
+
+        def _quiz_key(record):
+            return (
+                _backup_str(record, "quiz_title"),
+                _backup_str(record, "quiz_subject_name"),
+                normalise_term(
+                    _backup_str(record, "quiz_term") or None
+                ),
+                _backup_str(record, "quiz_session"),
+            )
+
+        def _quiz_row(quiz_key):
+            return Quiz.objects.filter(
+                title=quiz_key[0], subject__name=quiz_key[1],
+                term=quiz_key[2], session=quiz_key[3],
+            ).first()
+
+        question_refs = {
+            (subject, topic, text)
+            for subject, topic, _difficulty, _qtype, text
+            in known["questions"]
+        }
+        for index, record in enumerate(records("questions")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                subject_name = _backup_str(record, "subject_name")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                topic = _backup_str(record, "topic")
+                difficulty = _backup_str(
+                    record, "difficulty"
+                ).lower()
+                qtype = _backup_str(record, "qtype").lower()
+                text = _raw_text(record, "text")
+                options = record.get("options") or []
+                if not isinstance(options, list) or not all(
+                    isinstance(option, str) for option in options
+                ):
+                    raise ValueError(
+                        "options must be a list of strings"
+                    )
+                answer_key = _raw_text(record, "answer_key")
+                explanation = _raw_text(record, "explanation")
+                marks = record.get("marks")
+                if not _is_number(marks) or marks <= 0:
+                    raise ValueError("marks must be positive")
+                is_active = record.get("is_active", True)
+                if not isinstance(is_active, bool):
+                    raise ValueError("is_active must be true or false")
+                core_errors = _validate_question(_BankQuestion(
+                    subject=subject_name, topic=topic,
+                    difficulty=difficulty, qtype=qtype, text=text,
+                    options=tuple(options), answer_key=answer_key,
+                    marks=float(marks), explanation=explanation,
+                ))
+                if core_errors:
+                    raise ValueError("; ".join(core_errors))
+                answer_key = _normalise_answer_key(
+                    qtype, answer_key, options
+                )
+            except ValueError as exc:
+                report["errors"].append(f"questions[{index}]: {exc}")
+                continue
+            note(
+                "questions",
+                (subject_name, topic, difficulty, qtype, text),
+                dict(record), index,
+            )
+            question_refs.add((subject_name, topic, text))
+            if not dry_run:
+                row = Question.objects.filter(
+                    subject__name=subject_name, topic=topic,
+                    difficulty=difficulty, qtype=qtype, text=text,
+                ).first()
+                if row is None:
+                    row = Question(
+                        subject=Subject.objects.get(name=subject_name),
+                        topic=topic, difficulty=difficulty,
+                        qtype=qtype, text=text,
+                    )
+                row.options = list(options)
+                row.answer_key = answer_key
+                row.explanation = explanation
+                row.marks = float(marks)
+                row.is_active = is_active
+                row.save()
+        for index, record in enumerate(records("quizzes")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                title = _backup_str(record, "title")
+                if not title:
+                    raise ValueError("title must not be empty")
+                subject_name = _backup_str(record, "subject_name")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                class_name = _backup_str(record, "class_name")
+                class_year = _backup_str(
+                    record, "class_academic_year"
+                )
+                if class_name and (
+                    (class_name, class_year) not in known["classes"]
+                ):
+                    raise ValueError(
+                        f"unknown class {class_name!r} "
+                        f"({class_year!r})"
+                    )
+                term = normalise_term(
+                    _backup_str(record, "term") or None
+                )
+                session = _backup_str(record, "session")
+                seed = record.get("seed", 0)
+                if isinstance(seed, bool) or not isinstance(seed, int):
+                    raise ValueError("seed must be a whole number")
+                time_limit = record.get("time_limit_minutes", 0)
+                if (
+                    isinstance(time_limit, bool)
+                    or not isinstance(time_limit, int)
+                    or not 0 <= time_limit <= 720
+                ):
+                    raise ValueError(
+                        "time_limit_minutes must be a whole number "
+                        "from 0 to 720"
+                    )
+                max_attempts = record.get("max_attempts", 1)
+                if (
+                    isinstance(max_attempts, bool)
+                    or not isinstance(max_attempts, int)
+                    or max_attempts < 1
+                ):
+                    raise ValueError(
+                        "max_attempts must be a whole number >= 1"
+                    )
+                is_online = record.get("is_online_enabled", False)
+                if not isinstance(is_online, bool):
+                    raise ValueError(
+                        "is_online_enabled must be true or false"
+                    )
+                component_name = _backup_str(record, "component_name")
+                if component_name and (
+                    component_name
+                    not in known["assessment_components"]
+                ):
+                    raise ValueError(
+                        f"unknown component {component_name!r}"
+                    )
+            except ValueError as exc:
+                report["errors"].append(f"quizzes[{index}]: {exc}")
+                continue
+            note(
+                "quizzes", (title, subject_name, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                row = Quiz.objects.filter(
+                    title=title, subject__name=subject_name,
+                    term=term, session=session,
+                ).first()
+                if row is None:
+                    row = Quiz(
+                        title=title,
+                        subject=Subject.objects.get(name=subject_name),
+                        term=term, session=session,
+                    )
+                row.school_class = (
+                    SchoolClass.objects.get(
+                        name=class_name, academic_year=class_year
+                    ) if class_name else None
+                )
+                row.seed = seed
+                row.time_limit_minutes = time_limit
+                row.is_online_enabled = is_online
+                row.max_attempts = max_attempts
+                row.component = (
+                    AssessmentComponent.objects.get(
+                        name=component_name
+                    ) if component_name else None
+                )
+                row.save()
+        for index, record in enumerate(records("quiz_questions")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                quiz_key = _quiz_key(record)
+                if quiz_key not in known["quizzes"]:
+                    raise ValueError(
+                        f"unknown quiz {quiz_key[0]!r} "
+                        f"({quiz_key[1]!r}, {quiz_key[3]} "
+                        f"{quiz_key[2]})"
+                    )
+                question_ref = (
+                    _backup_str(record, "question_subject_name"),
+                    _backup_str(record, "question_topic"),
+                    _raw_text(record, "question_text"),
+                )
+                if question_ref not in question_refs:
+                    raise ValueError(
+                        "unknown question "
+                        f"{question_ref[0]!r} / "
+                        f"{question_ref[1]!r}: "
+                        f"{question_ref[2][:60]!r}"
+                    )
+                order = record.get("order")
+                if (
+                    isinstance(order, bool)
+                    or not isinstance(order, int) or order < 0
+                ):
+                    raise ValueError(
+                        "order must be a whole number >= 0"
+                    )
+                qtype = _backup_str(record, "qtype").lower()
+                if qtype not in ("mcq", "short", "essay"):
+                    raise ValueError(
+                        "qtype must be one of mcq, short, essay"
+                    )
+                marks = record.get("marks")
+                if not _is_number(marks) or marks <= 0:
+                    raise ValueError("marks must be positive")
+                correct_answer = _raw_text(record, "correct_answer")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"quiz_questions[{index}]: {exc}"
+                )
+                continue
+            quiz_row = question_row = None
+            if not dry_run:
+                quiz_row = _quiz_row(quiz_key)
+                candidates = Question.objects.filter(
+                    subject__name=question_ref[0],
+                    topic=question_ref[1], text=question_ref[2],
+                )
+                question_row = (
+                    candidates.filter(qtype=qtype).first()
+                    or candidates.first()
+                )
+                if quiz_row is None or question_row is None:
+                    report["errors"].append(
+                        f"quiz_questions[{index}]: quiz or question "
+                        "could not be resolved in the database"
+                    )
+                    continue
+            note(
+                "quiz_questions", (quiz_key, question_ref),
+                dict(record), index,
+            )
+            if not dry_run:
+                QuizQuestion.objects.update_or_create(
+                    quiz=quiz_row, question=question_row,
+                    defaults={
+                        "order": order, "qtype": qtype,
+                        "marks": float(marks),
+                        "correct_answer": correct_answer,
+                    },
+                )
+        for index, record in enumerate(records("quiz_attempts")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                quiz_key = _quiz_key(record)
+                if quiz_key not in known["quizzes"]:
+                    raise ValueError(
+                        f"unknown quiz {quiz_key[0]!r} "
+                        f"({quiz_key[1]!r}, {quiz_key[3]} "
+                        f"{quiz_key[2]})"
+                    )
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                status = _backup_str(record, "status")
+                if status not in (
+                    "issued", "in_progress", "submitted", "marked",
+                    "expired",
+                ):
+                    raise ValueError(f"unknown status {status!r}")
+                raw_answers = record.get("answers") or {}
+                raw_manual = record.get("manual_marks") or {}
+                if not isinstance(raw_answers, Mapping) or not all(
+                    isinstance(value, (str, int, float))
+                    and not isinstance(value, bool)
+                    for value in raw_answers.values()
+                ):
+                    raise ValueError(
+                        "answers must be an object of answer strings"
+                    )
+                if not isinstance(raw_manual, Mapping) or not all(
+                    _is_number(value) for value in raw_manual.values()
+                ):
+                    raise ValueError(
+                        "manual_marks must be an object of numbers"
+                    )
+                answers = {
+                    str(key): str(value)
+                    for key, value in raw_answers.items()
+                }
+                manual_marks = {
+                    str(key): float(value)
+                    for key, value in raw_manual.items()
+                }
+                scores = {}
+                for key in (
+                    "auto_score", "manual_score", "total_score",
+                ):
+                    value = record.get(key)
+                    if value is not None and (
+                        not _is_number(value) or value < 0
+                    ):
+                        raise ValueError(
+                            f"{key} must be a number >= 0 or null"
+                        )
+                    scores[key] = (
+                        float(value) if value is not None else None
+                    )
+                max_score = record.get("max_score", 0)
+                if not _is_number(max_score) or max_score < 0:
+                    raise ValueError("max_score must be a number >= 0")
+                started_at = _parse_backup_datetime(
+                    record.get("started_at")
+                )
+                deadline_at = _parse_backup_datetime(
+                    record.get("deadline_at")
+                )
+                submitted_at = _parse_backup_datetime(
+                    record.get("submitted_at")
+                )
+                component_applied_at = _parse_backup_datetime(
+                    record.get("component_applied_at")
+                )
+                created_at = _parse_backup_datetime(
+                    record.get("created_at")
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"quiz_attempts[{index}]: {exc}"
+                )
+                continue
+            note(
+                "quiz_attempts",
+                (
+                    quiz_key, student_id,
+                    _iso_or_none(submitted_at),
+                    _iso_or_none(created_at),
+                ),
+                dict(record), index,
+            )
+            if not dry_run:
+                quiz_row = _quiz_row(quiz_key)
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                attempt_qs = QuizAttempt.objects.filter(
+                    quiz=quiz_row, student=student_row,
+                    submitted_at=submitted_at,
+                )
+                if created_at is not None:
+                    attempt_qs = attempt_qs.filter(
+                        created_at=created_at
+                    )
+                existing = attempt_qs.first()
+                row = existing or QuizAttempt(
+                    quiz=quiz_row, student=student_row
+                )
+                row.status = status
+                row.answers = answers
+                row.manual_marks = manual_marks
+                row.auto_score = scores["auto_score"]
+                row.manual_score = scores["manual_score"]
+                row.total_score = scores["total_score"]
+                row.max_score = float(max_score)
+                row.started_at = started_at
+                row.deadline_at = deadline_at
+                row.submitted_at = submitted_at
+                row.component_applied_at = component_applied_at
+                # Fresh hash of an unknown code: codes from before
+                # the restore never work; staff reissue them.
+                row.access_code_hash = _hashlib.sha256(
+                    _secrets.token_urlsafe(32).encode("utf-8")
+                ).hexdigest()
+                row.save()
+                if created_at is not None and (
+                    row.created_at != created_at
+                ):
+                    QuizAttempt.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
         # -- school settings -------------------------------------------
         settings_record = payload.get("school_settings")
         if settings_record is not None:

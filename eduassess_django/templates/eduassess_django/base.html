@@ -62,6 +62,9 @@
     <a href="{% url 'eduassess:exam_timetable' %}">{% trans "Exam timetable" %}</a>
     <a href="{% url 'eduassess:id_cards' %}">{% trans "Student ID cards" %}</a>
     <a href="{% url 'eduassess:data_quality' %}">{% trans "Data quality" %}</a>
+    <a href="{% url 'eduassess:question_bank' %}">{% trans "Question bank" %}</a>
+    <a href="{% url 'eduassess:quiz_list' %}">{% trans "Quizzes" %}</a>
+    <a href="{% url 'eduassess:sms_results' %}">{% trans "Result SMS" %}</a>
     {% endif %}
     {% if user.eduassess_guardian_profile %}
     <a href="{% url 'eduassess:portal_home' %}">{% trans "My children" %}</a>

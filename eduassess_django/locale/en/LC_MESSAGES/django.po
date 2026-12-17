@@ -283,3 +283,12 @@ msgstr ""
 
 msgid "Data quality"
 msgstr ""
+
+msgid "Question bank"
+msgstr ""
+
+msgid "Quizzes"
+msgstr ""
+
+msgid "Result SMS"
+msgstr ""

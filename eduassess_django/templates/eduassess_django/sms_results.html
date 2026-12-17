@@ -1,0 +1,69 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Result SMS" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Result SMS" %}</h1>
+<p>
+  Preview one short result message per student and download a bulk
+  CSV for the school's own SMS provider. <strong>Nothing is sent
+  from EduAssess</strong> and no phone numbers are stored here: the
+  CSV phone column is left blank for the school to fill from its
+  own records before uploading to its provider. Segment counts
+  follow GSM/Unicode rules, so check the warnings before paying
+  per segment.
+</p>
+
+<form method="get" action="{% url 'eduassess:sms_results' %}">
+  <p>
+    <label>Class
+      <select name="class_id" required>
+        <option value="">Choose a class</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+    <label>Term <input type="text" name="term" value="{{ term }}"></label>
+    <label>
+      <input type="checkbox" name="position" value="1"{% if include_position %} checked{% endif %}>
+      Include position
+    </label>
+    <button type="submit">Preview</button>
+  </p>
+</form>
+
+{% if selected_class_id %}
+<p>
+  <a href="{% url 'eduassess:sms_results_csv' %}?{{ csv_query }}">Download these messages as CSV</a>
+  (phone column blank for your provider).
+</p>
+{% if skipped_no_scores %}
+<p>{{ skipped_no_scores }} student(s) have no scores for {{ session }} {{ term }} and are skipped.</p>
+{% endif %}
+{% if rows %}
+<table>
+  <caption>Result SMS preview, {{ session }} {{ term }} (class size {{ class_size }})</caption>
+  <tr>
+    <th scope="col">Student</th><th scope="col">Average</th>
+    <th scope="col">Position</th><th scope="col">Message</th>
+    <th scope="col">Segments</th><th scope="col">Encoding</th>
+    <th scope="col">Warnings</th>
+  </tr>
+  {% for row in rows %}
+  <tr>
+    <td>{{ row.name }} ({{ row.student_id }})</td>
+    <td>{{ row.average }}%</td>
+    <td>{{ row.position|default:"-" }}</td>
+    <td>{{ row.text }}</td>
+    <td>{{ row.segments }}</td>
+    <td>{{ row.encoding }}</td>
+    <td>{{ row.warnings|join:"; " }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No students with scores in this class for {{ session }} {{ term }} yet.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

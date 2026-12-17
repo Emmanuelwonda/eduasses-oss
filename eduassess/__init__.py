@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -86,6 +86,19 @@ from .timetable import (
     CLASH_KINDS, ExamSlotInfo, TimetableClash, detect_clashes,
     render_timetable_html, render_timetable_pdf, slot_end_time,
 )
+# Added in 1.7.0 (additive; see docs/api-stability.md).
+from .question_bank import (
+    QUESTION_DIFFICULTIES, QUESTION_TYPES, BankQuestion,
+    InsufficientQuestionsError, Paper, PaperSection, assemble_paper,
+    export_questions_csv, mark_mcq, normalise_answer_key,
+    parse_questions_csv, render_marking_scheme_html,
+    render_marking_scheme_pdf, render_question_paper_html,
+    render_question_paper_pdf, validate_question,
+)
+from .sms_text import (
+    SmsText, format_result_sms, gsm_septets, result_sms_csv,
+    sms_segments,
+)
 
 __all__ = [
     "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
@@ -141,4 +154,14 @@ __all__ = [
     "render_timetable_pdf",
     "IdCard", "id_card_code", "render_id_card_sheet_html",
     "render_id_cards_pdf",
+    # Added in 1.7.0 (additive; see docs/api-stability.md).
+    "QUESTION_TYPES", "QUESTION_DIFFICULTIES", "BankQuestion",
+    "Paper", "PaperSection", "InsufficientQuestionsError",
+    "validate_question", "normalise_answer_key",
+    "parse_questions_csv", "export_questions_csv",
+    "assemble_paper", "mark_mcq",
+    "render_question_paper_html", "render_question_paper_pdf",
+    "render_marking_scheme_html", "render_marking_scheme_pdf",
+    "SmsText", "gsm_septets", "sms_segments",
+    "format_result_sms", "result_sms_csv",
 ]

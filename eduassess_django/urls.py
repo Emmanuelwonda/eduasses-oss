@@ -7,6 +7,13 @@ Include from a host project, e.g.::
 Staff views are gated by ``views.staff_required`` (HTML) and
 ``views.api_staff_required`` / ``views.api_auth_required`` (JSON API,
 403 JSON instead of a redirect; staff session or scoped API key).
+v1.7 adds ``question-bank/`` (+ CSV export/delete, staff only --
+answer keys on show), ``quizzes/`` (assemble from the bank;
+``quizzes/<pk>/`` detail with printable paper, staff-only marking
+scheme, access-code issuing, teacher marking and CA-component
+application), the public ``quiz/<code>/`` online attempt (code
+resolves one attempt by hash, generic 404s, rate-limited) and
+``sms-results/`` (+ CSV; message text only, nothing is sent).
 v1.6 adds ``exam-timetable/`` (staff add/delete with core clash
 warnings + explicit confirmation, printable HTML/PDF per class),
 ``id-cards/`` (bulk student ID cards, HTML sheet + PDF),
@@ -35,7 +42,7 @@ from django.urls import path
 
 from . import (
     class_tools, comment_analytics_views, exam_tools, insights,
-    moderation, portal, promotion_batch, registers, views,
+    moderation, portal, promotion_batch, quiz_tools, registers, views,
 )
 
 app_name = "eduassess"
@@ -149,6 +156,39 @@ urlpatterns = [
          name="data_quality"),
     path("data-quality.csv", exam_tools.data_quality_csv,
          name="data_quality_csv"),
+    # v1.7: question bank, quizzes, public attempt, result SMS.
+    path("question-bank/", quiz_tools.question_bank,
+         name="question_bank"),
+    path("question-bank/export.csv", quiz_tools.question_bank_export,
+         name="question_bank_export"),
+    path("question-bank/<int:pk>/delete/", quiz_tools.question_delete,
+         name="question_delete"),
+    path("quizzes/", quiz_tools.quiz_list, name="quiz_list"),
+    path("quizzes/<int:pk>/", quiz_tools.quiz_detail,
+         name="quiz_detail"),
+    path("quizzes/<int:pk>/paper/", quiz_tools.quiz_paper,
+         name="quiz_paper"),
+    path("quizzes/<int:pk>/paper.pdf", quiz_tools.quiz_paper_pdf,
+         name="quiz_paper_pdf"),
+    path("quizzes/<int:pk>/scheme/", quiz_tools.quiz_scheme,
+         name="quiz_scheme"),
+    path("quizzes/<int:pk>/scheme.pdf", quiz_tools.quiz_scheme_pdf,
+         name="quiz_scheme_pdf"),
+    path(
+        "quizzes/<int:pk>/attempts/<int:attempt_id>/mark/",
+        quiz_tools.quiz_attempt_mark,
+        name="quiz_attempt_mark",
+    ),
+    path(
+        "quizzes/<int:pk>/attempts/<int:attempt_id>/apply-component/",
+        quiz_tools.quiz_attempt_apply,
+        name="quiz_attempt_apply",
+    ),
+    path("quiz/<str:code>/", quiz_tools.quiz_attempt,
+         name="quiz_attempt"),
+    path("sms-results/", quiz_tools.sms_results, name="sms_results"),
+    path("sms-results.csv", quiz_tools.sms_results_csv,
+         name="sms_results_csv"),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
     path("results.xlsx", views.results_xlsx, name="results_xlsx"),

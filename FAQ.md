@@ -79,6 +79,18 @@ honestly. Wiring a real provider is post-1.0 work for the host
 school/maintainer; list recorded rows with
 `python manage.py list_notification_outbox`.
 
+## Does it ship exam questions, or send result SMS?
+
+No to both. The v1.7.0 question bank holds only the school's own
+questions (typed in or imported from its own CSV) — no question
+content ships with the package and nothing is presented as WAEC,
+NECO, JAMB or any other board's material. Result SMS is
+**generation only**: `sms-results/` produces message text and a
+CSV (phone column blank) for the school's own SMS provider, with
+GSM/Unicode segment counts shown up front; EduAssess sends
+nothing and holds no provider credentials or phone numbers.
+Details: [docs/question-bank-quizzes-sms.md](docs/question-bank-quizzes-sms.md).
+
 ## How do guardian report links work?
 
 Staff can issue a signed, expiring, revocable link per student and

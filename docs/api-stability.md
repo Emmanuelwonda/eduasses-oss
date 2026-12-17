@@ -538,3 +538,42 @@ are **added** to the stable surface from 1.5.0:
   email backend only; announcement rows never dispatch).
 - Additive backup section `exam_slots` (older backups without it
   still restore unchanged).
+
+## Additions in 1.7.0 (additive)
+
+1.7.0 is a minor release: everything frozen above and the
+1.1.0–1.6.0 additions are unchanged, and the following are
+**added** to the stable surface from 1.7.0:
+
+- Core modules `eduassess.question_bank` (`QUESTION_TYPES`,
+  `QUESTION_DIFFICULTIES`, `BankQuestion`, `Paper`,
+  `PaperSection`, `InsufficientQuestionsError`,
+  `validate_question`, `normalise_answer_key`,
+  `parse_questions_csv`, `export_questions_csv`,
+  `assemble_paper`, `mark_mcq`, `render_question_paper_html`,
+  `render_question_paper_pdf`, `render_marking_scheme_html`,
+  `render_marking_scheme_pdf`) and `eduassess.sms_text`
+  (`SmsText`, `gsm_septets`, `sms_segments`,
+  `format_result_sms`, `result_sms_csv`), pure and
+  zero-dependency, exported from `eduassess.__all__`. Paper
+  renderers never contain answers/explanations; marking-scheme
+  renderers are separate and labelled staff-only. Paper assembly
+  is deterministic for a given seed and raises
+  `InsufficientQuestionsError` listing every shortfall rather
+  than padding from the wrong bucket. `mark_mcq` ignores
+  non-MCQ questions (teacher-marked, never auto-marked). SMS
+  helpers generate text only; nothing is sent.
+- Django `Question`, `Quiz`, `QuizQuestion` and `QuizAttempt`
+  models (migration `0015`). Pages `question-bank/` (+
+  `export.csv`, `<pk>/delete/`), `quizzes/` (+ `<pk>/` detail,
+  `paper/`, `paper.pdf`, `scheme/`, `scheme.pdf`,
+  `attempts/<id>/mark/`, `attempts/<id>/apply-component/`),
+  the public one-student-code attempt page `quiz/<code>/`, and
+  `sms-results/` (+ `.csv`, phone column blank). Online quizzes
+  are off until staff enable them; students have no accounts;
+  time limits are server-checked; applying an attempt score to
+  a CA component is explicit and audited, never automatic.
+- Additive backup sections `questions`, `quizzes`,
+  `quiz_questions` and `quiz_attempts` (older backups without
+  them still restore unchanged; quiz access-code hashes are
+  excluded from backups, like other secrets).
