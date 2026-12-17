@@ -5,6 +5,68 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0-1.8.0 additions. With no invoices, books,
+behaviour records or clinic visits created, behaviour is exactly
+as before. Still synthetic data only, mock AI provider by
+default, no live school users or pilot, and no real-provider
+evaluation yet (issue #4). See
+docs/fees-library-behaviour-clinic.md.
+
+### Added
+- Fees ledger, recorded-only with no payment gateway (core
+  `eduassess.fees`: `FeeLineInfo`, `FeePaymentInfo`,
+  `InvoiceSummary`, `invoice_summary`, `defaulter_summary`,
+  `format_money`, invoice/receipt HTML+PDF renderers; Django
+  `FeeInvoice`, `FeeLineItem`, `FeePayment`, migration `0017`,
+  `SchoolSettings.currency_label`). Staff `fees/` + detail,
+  printable invoice/receipt, `fees/defaulters/` with
+  denominators; Decimal money, overpayment shown as credit,
+  school-configured currency label never converted. Guardians
+  see only their own child's fees in the portal; scope-limited
+  teachers are refused the whole fees surface.
+- Library (core `eduassess.library`: `LoanInfo`,
+  `ReservationInfo`, `loan_status`, `is_overdue`,
+  `overdue_days`, `next_reservation`, `reservation_queue`;
+  Django `LibraryBook`, `BookCopy`, `LibraryLoan`,
+  `LibraryReservation`). Staff `library/`, `library/loans/`
+  (issue/return/overdue) and `library/reservations/`; one
+  active loan per copy via conditional unique constraint,
+  return promotes the first waiting reservation, no fines
+  computed. Guardian own-child portal view.
+- Behaviour points (core `eduassess.behaviour`:
+  `BehaviourRecordInfo`, `PointsSummary`, `summarise_points`,
+  `points_by_student`, `points_by_group`, example
+  `BEHAVIOUR_CATEGORIES`; Django `BehaviourRecord`,
+  `Student.house`). Staff `behaviour/` with house totals when
+  houses are set, else class totals; deliberately no public
+  negative-points leaderboard. Guardian own-child summary;
+  staff-only detail notes never reach the portal.
+- Clinic/health log, privacy-strict (core `eduassess.clinic`:
+  `ClinicVisitInfo` with no staff-notes/diagnosis fields,
+  `guardian_clinic_summary`, `clinic_visit_counts`; Django
+  `ClinicVisit`). Staff `clinic/` restricted to the designated
+  health role group (`EDUASSESS_HEALTH_GROUP`, default
+  `EduAssess Health`) plus superusers — ordinary staff get 403,
+  including in the admin. No diagnosis field and no medical
+  claims; every access audited without note text; guardians
+  see only their own child's guardian summary.
+- Additive backup sections `fee_invoices` (nested line items
+  and payments, money as strings), `library_books`,
+  `book_copies`, `library_loans`, `library_reservations` and
+  `behaviour_records` (older backups restore unchanged).
+  Clinic visits are **excluded from backups by default** and
+  included only with the explicit opt-in
+  (`export_backup(include_clinic=True)` /
+  `manage.py export_backup --include-clinic`); the backup
+  download page never includes them.
+
+### Changed
+- Version 1.9.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.9.x.
+
 ## [1.8.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

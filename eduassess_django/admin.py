@@ -6,12 +6,16 @@ audit log is read-only so its history cannot be rewritten casually.
 """
 from django.contrib import admin
 
+from . import services
 from .models import (
     Announcement, ApiKey, AssessmentComponent, Assignment,
     AssignmentSubmission, Attendance, ExamSlot,
-    AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-    DomainRating, GuardianAccessLink, GuardianProfile,
-    LearningObjective, MeetingBooking, MeetingEvent, MeetingSlot,
+    AttendanceRecord, AuditLog, BehaviourRecord, BookCopy,
+    ClinicVisit, CommentApproval, ComponentScore,
+    DomainRating, FeeInvoice, FeeLineItem, FeePayment,
+    GuardianAccessLink, GuardianProfile,
+    LearningObjective, LibraryBook, LibraryLoan,
+    LibraryReservation, MeetingBooking, MeetingEvent, MeetingSlot,
     ModerationRecord, NotificationOutbox, PromotionDecision,
     PromotionRecord, Question, Quiz, QuizAttempt, QuizQuestion,
     Remark, ReportRelease, Rubric, SchoolClass,
@@ -29,9 +33,9 @@ class SchoolClassAdmin(admin.ModelAdmin):
 
 @admin.register(Student)
 class StudentAdmin(admin.ModelAdmin):
-    list_display = ("student_id", "full_name", "school_class", "is_active", "updated_at")
+    list_display = ("student_id", "full_name", "school_class", "house", "is_active", "updated_at")
     list_filter = ("is_active", "school_class")
-    search_fields = ("student_id", "full_name")
+    search_fields = ("student_id", "full_name", "house")
     ordering = ("full_name", "student_id")
 
 
@@ -605,3 +609,171 @@ class MeetingBookingAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+# ---------------------------------------------------------------------------
+# v1.9: fees, library, behaviour points, clinic visits
+# ---------------------------------------------------------------------------
+
+class FeeLineItemInline(admin.TabularInline):
+    model = FeeLineItem
+    extra = 0
+    readonly_fields = ("created_at", "updated_at")
+
+
+class FeePaymentInline(admin.TabularInline):
+    model = FeePayment
+    extra = 0
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(FeeInvoice)
+class FeeInvoiceAdmin(admin.ModelAdmin):
+    # Recorded payments only -- there is no gateway to configure.
+    list_display = (
+        "invoice_ref", "student", "session", "term",
+        "currency_label", "due_date", "created_at",
+    )
+    list_filter = ("session", "term")
+    search_fields = (
+        "student__student_id", "student__full_name", "session",
+        "term",
+    )
+    autocomplete_fields = ("student", "created_by")
+    readonly_fields = ("created_at", "updated_at")
+    inlines = (FeeLineItemInline, FeePaymentInline)
+    ordering = ("session", "term", "student__full_name", "id")
+
+
+@admin.register(FeeLineItem)
+class FeeLineItemAdmin(admin.ModelAdmin):
+    list_display = ("invoice", "description", "amount")
+    search_fields = ("description", "invoice__student__student_id")
+    autocomplete_fields = ("invoice",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(FeePayment)
+class FeePaymentAdmin(admin.ModelAdmin):
+    list_display = (
+        "invoice", "amount", "method_label", "reference",
+        "paid_on", "recorded_by",
+    )
+    list_filter = ("paid_on", "method_label")
+    search_fields = (
+        "reference", "method_label",
+        "invoice__student__student_id",
+    )
+    autocomplete_fields = ("invoice", "recorded_by")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(LibraryBook)
+class LibraryBookAdmin(admin.ModelAdmin):
+    list_display = ("title", "author", "isbn", "subject", "is_active")
+    list_filter = ("is_active", "subject")
+    search_fields = ("title", "author", "isbn")
+    autocomplete_fields = ("subject",)
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("title", "author", "id")
+
+
+@admin.register(BookCopy)
+class BookCopyAdmin(admin.ModelAdmin):
+    list_display = ("copy_code", "book", "status", "updated_at")
+    list_filter = ("status",)
+    search_fields = ("copy_code", "book__title")
+    autocomplete_fields = ("book",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(LibraryLoan)
+class LibraryLoanAdmin(admin.ModelAdmin):
+    list_display = (
+        "copy", "student", "borrowed_on", "due_on", "returned_on",
+        "issued_by",
+    )
+    list_filter = ("due_on", "returned_on")
+    search_fields = (
+        "copy__copy_code", "copy__book__title",
+        "student__student_id", "student__full_name",
+    )
+    autocomplete_fields = ("copy", "student", "issued_by")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(LibraryReservation)
+class LibraryReservationAdmin(admin.ModelAdmin):
+    list_display = (
+        "book", "student", "status", "reserved_at", "ready_until",
+    )
+    list_filter = ("status",)
+    search_fields = (
+        "book__title", "student__student_id", "student__full_name",
+    )
+    autocomplete_fields = ("book", "student")
+    readonly_fields = ("reserved_at", "created_at", "updated_at")
+
+
+@admin.register(BehaviourRecord)
+class BehaviourRecordAdmin(admin.ModelAdmin):
+    list_display = (
+        "student", "category", "points", "occurred_on",
+        "detail_notes_staff_only", "recorded_by",
+    )
+    list_filter = ("category", "detail_notes_staff_only")
+    search_fields = (
+        "student__student_id", "student__full_name", "summary",
+    )
+    autocomplete_fields = ("student", "recorded_by")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(ClinicVisit)
+class ClinicVisitAdmin(admin.ModelAdmin):
+    """Clinic visits: health-role staff/superusers only (v1.9).
+
+    Staff status alone grants nothing here -- view/add/change/
+    delete all require ``services.is_health_staff`` and the
+    queryset is empty for everyone else, so staff notes cannot be
+    reached through the admin by non-health staff. There is no
+    diagnosis field to show.
+    """
+
+    list_display = (
+        "student", "visited_on", "reason_category", "follow_up_on",
+        "recorded_by",
+    )
+    list_filter = ("visited_on", "reason_category")
+    search_fields = (
+        "student__student_id", "student__full_name",
+        "reason_category", "guardian_summary",
+    )
+    autocomplete_fields = ("student", "recorded_by")
+    readonly_fields = ("created_at", "updated_at")
+
+    def _health(self, request):
+        return services.is_health_staff(
+            getattr(request, "user", None)
+        )
+
+    def has_view_permission(self, request, obj=None):
+        return self._health(request)
+
+    def has_add_permission(self, request):
+        return self._health(request)
+
+    def has_change_permission(self, request, obj=None):
+        return self._health(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return self._health(request)
+
+    def has_module_permission(self, request):
+        return self._health(request)
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        if not self._health(request):
+            return queryset.none()
+        return queryset

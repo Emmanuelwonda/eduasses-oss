@@ -1,0 +1,17 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Library reservations - EduAssess{% endblock %}
+{% block content %}
+<h1>Library reservations</h1>
+<p><a href="{% url 'eduassess:library' %}">Books and copies</a> | <a href="{% url 'eduassess:library_loans' %}">Loans</a></p>
+{% if reservations %}<table><caption>Reservations in queue order</caption>
+<tr><th scope="col">Book</th><th scope="col">Student</th><th scope="col">Status</th><th scope="col">Reserved at</th><th scope="col">Ready until</th><th scope="col"></th></tr>
+{% for r in reservations %}<tr><td>{{ r.book.title }}</td><td>{{ r.student.full_name }} ({{ r.student.student_id }})</td><td>{{ r.get_status_display }}</td><td>{{ r.reserved_at }}</td><td>{{ r.ready_until|default:"-" }}</td>
+<td>{% if r.status == "waiting" or r.status == "ready" %}<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="cancel"><input type="hidden" name="reservation_id" value="{{ r.pk }}"><button type="submit">Cancel</button></form>{% endif %}</td></tr>{% endfor %}
+</table>{% else %}<p>No reservations yet.</p>{% endif %}
+<h2>New reservation</h2>
+<form method="post" action="">{% csrf_token %}
+<input type="hidden" name="action" value="create">
+<p><label>Book <select name="book_id">{% for b in books %}<option value="{{ b.pk }}">{{ b.title }}</option>{% endfor %}</select></label>
+<label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }} ({{ s.student_id }}){% if s.school_class %} - {{ s.school_class }}{% endif %}</option>{% endfor %}</select></label>
+<button type="submit">Reserve</button></p></form>
+{% endblock %}

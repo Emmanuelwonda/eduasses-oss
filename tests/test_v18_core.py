@@ -156,7 +156,7 @@ class AssignmentHelperTests(unittest.TestCase):
 
 class ExportTests(unittest.TestCase):
     def test_version_and_exports(self):
-        self.assertEqual(eduassess.__version__, "1.8.0")
+        self.assertEqual(eduassess.__version__, "1.9.0")
         for name in (
             "Rubric", "grade_rubric", "parse_rubric_spec",
             "compute_mastery", "Evidence", "submission_is_late",

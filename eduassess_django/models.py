@@ -53,6 +53,9 @@ class Student(models.Model):
         related_name="students",
     )
     is_active = models.BooleanField(default=True)
+    # v1.9: optional house name for behaviour-points house totals.
+    # Blank (the default) means no house; class totals are used.
+    house = models.CharField(max_length=100, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -856,6 +859,18 @@ class SchoolSettings(models.Model):
         max_length=300, blank=True, default="",
         help_text="Optional line printed at the foot of report cards.",
     )
+    # v1.9: school-configured currency label printed on fee
+    # invoices/receipts (e.g. a symbol or code the school chooses).
+    # It is a label only -- EduAssess never converts amounts.
+    # Blank falls back to EDUASSESS_CURRENCY_LABEL, then "".
+    currency_label = models.CharField(
+        max_length=20, blank=True, default="",
+        help_text=(
+            "Currency label for fee invoices/receipts, configured "
+            "by the school (label only; no conversion). Blank = "
+            "EDUASSESS_CURRENCY_LABEL setting."
+        ),
+    )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True, blank=True, on_delete=models.SET_NULL,
@@ -894,6 +909,7 @@ class SchoolSettings(models.Model):
             "show_promotion": self.show_promotion,
             "show_position": self.show_position,
             "report_footer_text": self.report_footer_text,
+            "currency_label": self.currency_label,
         })
         if errors:
             raise ValidationError(errors)
@@ -2461,3 +2477,536 @@ class MeetingBooking(models.Model):
 
     def __str__(self):
         return f"{self.student} - {self.slot} ({self.status})"
+
+
+# ---------------------------------------------------------------------------
+# v1.9: fees, library, behaviour points, clinic visits
+# ---------------------------------------------------------------------------
+
+def _behaviour_category_choices():
+    """Core behaviour categories (+ "other") as Django choices.
+
+    The core tuple may hold plain strings or (value, label) pairs;
+    both are accepted. If the core module is unavailable the field
+    still offers "other" so the app imports -- validation of a
+    specific category then happens only against these choices.
+    """
+    try:
+        from eduassess.behaviour import BEHAVIOUR_CATEGORIES
+    except Exception:
+        BEHAVIOUR_CATEGORIES = ()
+    choices = []
+    for entry in BEHAVIOUR_CATEGORIES or ():
+        if isinstance(entry, (list, tuple)) and len(entry) == 2:
+            value, label = str(entry[0]), str(entry[1])
+        else:
+            value = str(entry)
+            label = value.replace("_", " ").replace("-", " ").title()
+        if value and value not in dict(choices):
+            choices.append((value, label))
+    if "other" not in dict(choices):
+        choices.append(("other", "Other"))
+    return choices
+
+
+class FeeInvoice(models.Model):
+    """One student's fee invoice for a term/session (v1.9).
+
+    Amounts are ``Decimal`` throughout and totals are always
+    recomputed by the core (``eduassess.fees.invoice_summary``),
+    never stored. ``currency_label`` is a snapshot of the school's
+    configured label at creation time (label only, no conversion).
+    Payments are recorded by staff after the fact -- there is no
+    payment gateway, and overpayment is shown as overpaid/credit,
+    never silently capped.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="fee_invoices"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(
+        max_length=20, blank=True, default=DEFAULT_SESSION
+    )
+    currency_label = models.CharField(
+        max_length=20, blank=True, default=""
+    )
+    due_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_fee_invoices",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["session", "term", "student__full_name", "id"]
+        unique_together = [("student", "term", "session")]
+        indexes = [
+            models.Index(
+                fields=["term", "session"],
+                name="edu_fee_invoice_term_idx",
+            ),
+        ]
+
+    @property
+    def invoice_ref(self):
+        return f"INV-{self.pk}" if self.pk else "INV-new"
+
+    def core_lines(self):
+        from eduassess.fees import FeeLineInfo
+
+        return [
+            FeeLineInfo(description=row.description, amount=row.amount)
+            for row in self.line_items.all()
+        ]
+
+    def core_payments(self):
+        from eduassess.fees import FeePaymentInfo
+
+        return [
+            FeePaymentInfo(
+                amount=row.amount,
+                method_label=row.method_label,
+                reference=row.reference,
+                paid_on=row.paid_on,
+            )
+            for row in self.payments.all()
+        ]
+
+    @property
+    def summary(self):
+        """Core ``InvoiceSummary`` over this invoice's lines/payments."""
+        from eduassess.fees import invoice_summary
+
+        return invoice_summary(self.core_lines(), self.core_payments())
+
+    def __str__(self):
+        return (
+            f"{self.invoice_ref} {self.student} "
+            f"({self.term} {self.session})".strip()
+        )
+
+
+class FeeLineItem(models.Model):
+    """One charge line on a fee invoice; amount must be positive."""
+
+    invoice = models.ForeignKey(
+        FeeInvoice, on_delete=models.CASCADE, related_name="line_items"
+    )
+    description = models.CharField(max_length=300)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def clean(self):
+        super().clean()
+        if self.amount is not None:
+            from eduassess.fees import validate_fee_amount
+
+            errors = validate_fee_amount(self.amount)
+            if errors:
+                raise ValidationError({"amount": errors})
+        if self.description is not None and not self.description.strip():
+            raise ValidationError(
+                {"description": "Description is required."}
+            )
+
+    def __str__(self):
+        return f"{self.description}: {self.amount}"
+
+
+class FeePayment(models.Model):
+    """A payment recorded against an invoice (v1.9).
+
+    Recorded only: ``method_label`` is a free label staff type
+    (e.g. "cash" or "transfer"); there are deliberately no gateway,
+    card or account fields, and EduAssess never takes payment.
+    """
+
+    invoice = models.ForeignKey(
+        FeeInvoice, on_delete=models.CASCADE, related_name="payments"
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    method_label = models.CharField(
+        max_length=100, blank=True, default=""
+    )
+    reference = models.CharField(max_length=100, blank=True, default="")
+    paid_on = models.DateField()
+    notes = models.TextField(blank=True, default="")
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_fee_payments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["paid_on", "id"]
+        indexes = [
+            models.Index(
+                fields=["invoice", "paid_on"],
+                name="edu_fee_payment_invoice_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name="eduassess_fee_payment_positive",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.amount is not None:
+            from eduassess.fees import validate_fee_amount
+
+            errors = validate_fee_amount(self.amount)
+            if errors:
+                raise ValidationError({"amount": errors})
+
+    def to_core(self):
+        from eduassess.fees import FeePaymentInfo
+
+        return FeePaymentInfo(
+            amount=self.amount,
+            method_label=self.method_label,
+            reference=self.reference,
+            paid_on=self.paid_on,
+        )
+
+    def __str__(self):
+        return f"{self.amount} on {self.paid_on} ({self.invoice})"
+
+
+class LibraryBook(models.Model):
+    """A library title (v1.9); physical copies are ``BookCopy`` rows."""
+
+    title = models.CharField(max_length=300)
+    author = models.CharField(max_length=200, blank=True, default="")
+    isbn = models.CharField(max_length=32, blank=True, default="")
+    subject = models.ForeignKey(
+        Subject, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="library_books",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["title", "author", "id"]
+
+    def clean(self):
+        super().clean()
+        if self.title is not None and not self.title.strip():
+            raise ValidationError({"title": "Title is required."})
+
+    def __str__(self):
+        return self.title
+
+
+class BookCopy(models.Model):
+    """One physical copy, identified by its unique ``copy_code``."""
+
+    STATUS_CHOICES = [
+        ("available", "Available"),
+        ("on_loan", "On loan"),
+        ("lost", "Lost"),
+        ("damaged", "Damaged"),
+        ("withdrawn", "Withdrawn"),
+    ]
+
+    book = models.ForeignKey(
+        LibraryBook, on_delete=models.CASCADE, related_name="copies"
+    )
+    copy_code = models.CharField(max_length=64, unique=True)
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="available"
+    )
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["book__title", "copy_code", "id"]
+        indexes = [
+            models.Index(
+                fields=["status"], name="edu_book_copy_status_idx"
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.copy_code is not None and not self.copy_code.strip():
+            raise ValidationError(
+                {"copy_code": "Copy code is required."}
+            )
+
+    def __str__(self):
+        return f"{self.copy_code} ({self.book.title})"
+
+
+class LibraryLoan(models.Model):
+    """One copy lent to one student (v1.9).
+
+    At most one active (unreturned) loan per copy, enforced by a
+    conditional unique constraint so racing issues cannot both
+    succeed. Overdue state is computed by the core from the dates.
+    """
+
+    copy = models.ForeignKey(
+        BookCopy, on_delete=models.CASCADE, related_name="loans"
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="library_loans"
+    )
+    borrowed_on = models.DateField()
+    due_on = models.DateField()
+    returned_on = models.DateField(null=True, blank=True)
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_library_loans",
+    )
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["due_on", "student__full_name", "id"]
+        indexes = [
+            models.Index(
+                fields=["student", "returned_on"],
+                name="edu_library_loan_student_idx",
+            ),
+            models.Index(
+                fields=["due_on", "returned_on"],
+                name="edu_library_loan_due_idx",
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["copy"],
+                condition=Q(returned_on__isnull=True),
+                name="eduassess_one_active_loan_per_copy",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.borrowed_on is not None and self.due_on is not None:
+            from eduassess.library import validate_loan_dates
+
+            errors = validate_loan_dates(
+                self.borrowed_on, self.due_on, self.returned_on
+            )
+            if errors:
+                raise ValidationError(errors)
+
+    def to_core(self):
+        from eduassess.library import LoanInfo
+
+        return LoanInfo(
+            copy_code=self.copy.copy_code if self.copy_id else "",
+            student_id=(
+                self.student.student_id if self.student_id else ""
+            ),
+            borrowed_on=self.borrowed_on,
+            due_on=self.due_on,
+            returned_on=self.returned_on,
+        )
+
+    @property
+    def is_active(self):
+        return self.returned_on is None
+
+    def __str__(self):
+        return f"{self.copy} -> {self.student} (due {self.due_on})"
+
+
+class LibraryReservation(models.Model):
+    """A student's place in the queue for a book title (v1.9)."""
+
+    STATUS_CHOICES = [
+        ("waiting", "Waiting"),
+        ("ready", "Ready to collect"),
+        ("fulfilled", "Fulfilled"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    book = models.ForeignKey(
+        LibraryBook, on_delete=models.CASCADE,
+        related_name="reservations",
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE,
+        related_name="library_reservations",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="waiting"
+    )
+    reserved_at = models.DateTimeField(auto_now_add=True)
+    ready_until = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["reserved_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["book", "status", "reserved_at"],
+                name="edu_library_reservation_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.book.title} reserved for {self.student} ({self.status})"
+
+
+class BehaviourRecord(models.Model):
+    """One behaviour-points record (v1.9), positive or negative.
+
+    ``summary`` is guardian-visible. ``detail_notes`` are staff-only
+    unless ``detail_notes_staff_only`` is explicitly turned off.
+    Points are never zero (core validation + check constraint).
+    There is deliberately no negative leaderboard anywhere: totals
+    are shown per house/class and per student to that student's
+    own guardian only.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE,
+        related_name="behaviour_records",
+    )
+    category = models.CharField(
+        max_length=50, choices=_behaviour_category_choices(),
+        default="other",
+    )
+    points = models.IntegerField()
+    occurred_on = models.DateField()
+    summary = models.CharField(max_length=300)
+    detail_notes = models.TextField(blank=True, default="")
+    detail_notes_staff_only = models.BooleanField(default=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_behaviour_records",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-occurred_on", "-id"]
+        indexes = [
+            models.Index(
+                fields=["student", "occurred_on"],
+                name="edu_behaviour_student_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(points=0),
+                name="eduassess_behaviour_points_nonzero",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.points is not None:
+            from eduassess.behaviour import validate_behaviour_points
+
+            errors = validate_behaviour_points(self.points)
+            if errors:
+                raise ValidationError({"points": errors})
+        if self.summary is not None and not self.summary.strip():
+            raise ValidationError({"summary": "Summary is required."})
+
+    def to_core(self):
+        from eduassess.behaviour import BehaviourRecordInfo
+
+        student = self.student if self.student_id else None
+        return BehaviourRecordInfo(
+            student_id=student.student_id if student else "",
+            points=self.points,
+            category=self.category,
+            class_name=(
+                student.school_class.name
+                if student is not None and student.school_class_id
+                else ""
+            ),
+            house=student.house if student is not None else "",
+        )
+
+    def __str__(self):
+        return f"{self.student} {self.points:+d} ({self.category})"
+
+
+class ClinicVisit(models.Model):
+    """One school-clinic visit (v1.9), health-role staff only.
+
+    There is deliberately **no diagnosis field**. ``guardian_summary``
+    is the only text a guardian ever sees; ``staff_notes`` are
+    visible only to health-role staff (see
+    ``services.is_health_staff``) and are excluded from backups
+    unless explicitly opted in. Every staff/guardian view of clinic
+    data is audited without copying note text into the audit log.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="clinic_visits"
+    )
+    visited_on = models.DateField()
+    reason_category = models.CharField(
+        max_length=100, blank=True, default=""
+    )
+    guardian_summary = models.TextField(blank=True, default="")
+    staff_notes = models.TextField(blank=True, default="")
+    follow_up_on = models.DateField(null=True, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_clinic_visits",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-visited_on", "-id"]
+        indexes = [
+            models.Index(
+                fields=["student", "visited_on"],
+                name="edu_clinic_student_idx",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if (
+            self.follow_up_on is not None
+            and self.visited_on is not None
+            and self.follow_up_on < self.visited_on
+        ):
+            raise ValidationError({
+                "follow_up_on": (
+                    "Follow-up date cannot be before the visit date."
+                ),
+            })
+
+    def to_core(self):
+        from eduassess.clinic import ClinicVisitInfo
+
+        return ClinicVisitInfo(
+            visited_on=self.visited_on,
+            reason_category=self.reason_category,
+            guardian_summary=self.guardian_summary,
+            follow_up_on=self.follow_up_on,
+        )
+
+    def __str__(self):
+        return f"Clinic visit {self.student} on {self.visited_on}"

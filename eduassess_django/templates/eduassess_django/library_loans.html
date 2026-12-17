@@ -1,0 +1,26 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Library loans - EduAssess{% endblock %}
+{% block content %}
+<h1>Library loans</h1>
+<p><a href="{% url 'eduassess:library' %}">Books and copies</a> | <a href="{% url 'eduassess:library_reservations' %}">Reservations</a></p>
+<h2>Overdue ({{ overdue_rows|length }} of {{ rows|length }} loans shown)</h2>
+{% if overdue_rows %}<table><caption>Overdue loans</caption>
+<tr><th scope="col">Copy</th><th scope="col">Book</th><th scope="col">Student</th><th scope="col">Due</th><th scope="col">Days overdue</th></tr>
+{% for row in overdue_rows %}<tr><td>{{ row.loan.copy.copy_code }}</td><td>{{ row.loan.copy.book.title }}</td><td>{{ row.loan.student.full_name }} ({{ row.loan.student.student_id }})</td><td>{{ row.loan.due_on }}</td><td>{{ row.overdue_days }}</td></tr>{% endfor %}
+</table>{% else %}<p>No overdue loans.</p>{% endif %}
+<h2>All loans</h2>
+{% if rows %}<table><caption>Library loans</caption>
+<tr><th scope="col">Copy</th><th scope="col">Book</th><th scope="col">Student</th><th scope="col">Borrowed</th><th scope="col">Due</th><th scope="col">Returned</th><th scope="col">Status</th><th scope="col">Return</th></tr>
+{% for row in rows %}<tr><td>{{ row.loan.copy.copy_code }}</td><td>{{ row.loan.copy.book.title }}</td><td>{{ row.loan.student.full_name }} ({{ row.loan.student.student_id }})</td><td>{{ row.loan.borrowed_on }}</td><td>{{ row.loan.due_on }}</td><td>{{ row.loan.returned_on|default:"-" }}</td><td>{{ row.status }}{% if row.overdue %} ({{ row.overdue_days }} day{{ row.overdue_days|pluralize }} overdue){% endif %}</td>
+<td>{% if not row.loan.returned_on %}<form method="post" action="{% url 'eduassess:library_loan_return' row.loan.pk %}">{% csrf_token %}<label class="visually-hidden" for="returned_{{ row.loan.pk }}">Return date</label><input id="returned_{{ row.loan.pk }}" type="date" name="returned_on" value="{{ today|date:'Y-m-d' }}"><button type="submit">Return</button></form>{% endif %}</td></tr>{% endfor %}
+</table>{% else %}<p>No loans yet.</p>{% endif %}
+<h2>Issue a loan</h2>
+<form method="post" action="">{% csrf_token %}
+<p><label>Available copy <select name="copy_id"><option value="">Choose by copy code instead</option>{% for copy in available_copies %}<option value="{{ copy.pk }}">{{ copy.copy_code }} - {{ copy.book.title }}</option>{% endfor %}</select></label>
+<label>or copy code <input type="text" name="copy_code"></label></p>
+<p><label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }} ({{ s.student_id }}){% if s.school_class %} - {{ s.school_class }}{% endif %}</option>{% endfor %}</select></label>
+<label>Borrowed on <input type="date" name="borrowed_on" value="{{ today|date:'Y-m-d' }}"></label>
+<label>Due on <input type="date" name="due_on" value="{{ default_due|date:'Y-m-d' }}" required></label></p>
+<p><label>Notes <input type="text" name="notes"></label>
+<button type="submit">Issue loan</button></p></form>
+{% endblock %}

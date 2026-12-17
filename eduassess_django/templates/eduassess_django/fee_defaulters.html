@@ -1,0 +1,16 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Fee defaulters - EduAssess{% endblock %}
+{% block content %}
+<h1>Fee defaulters</h1>
+<p><a href="{% url 'eduassess:fees' %}">Back to fees</a></p>
+<form method="get" action="">
+<p><label>Term <input type="text" name="term" value="{{ term }}"></label>
+<label>Session <input type="text" name="session" value="{{ session }}"></label>
+<button type="submit">Filter</button></p>
+</form>
+<p>{{ summary.defaulter_count }} of {{ summary.invoice_count }} invoices have a balance outstanding. Total balance: {{ total_balance_text }}. Total overpaid/credit on other invoices: {{ total_overpaid_text }}.</p>
+{% if rows %}<table><caption>Invoices with a balance outstanding</caption>
+<tr><th scope="col">Reference</th><th scope="col">Student</th><th scope="col">Class</th><th scope="col">Term</th><th scope="col">Session</th><th scope="col">Total</th><th scope="col">Paid</th><th scope="col">Balance</th><th scope="col">Status</th><th scope="col"></th></tr>
+{% for row in rows %}<tr><td>{{ row.invoice.invoice_ref }}</td><td>{{ row.invoice.student.full_name }} ({{ row.invoice.student.student_id }})</td><td>{{ row.invoice.student.school_class|default:"-" }}</td><td>{{ row.invoice.term }}</td><td>{{ row.invoice.session|default:"-" }}</td><td>{{ row.total_text }}</td><td>{{ row.paid_text }}</td><td>{{ row.balance_text }}</td><td>{{ row.summary.status }}</td><td><a href="{% url 'eduassess:fee_detail' row.invoice.pk %}">Open</a></td></tr>{% endfor %}
+</table>{% else %}<p>No invoices with a balance outstanding{% if term or session %} for this filter{% endif %}.</p>{% endif %}
+{% endblock %}

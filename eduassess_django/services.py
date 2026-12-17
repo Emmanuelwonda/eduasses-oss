@@ -1275,6 +1275,9 @@ def build_bulk_zip(term: Optional[str] = None, session: Optional[str] = "",
 
 TEACHER_GROUP_DEFAULT = "EduAssess Teachers"
 APPROVER_GROUP_DEFAULT = "EduAssess Approvers"
+# v1.9: clinic (health) role. Membership is the only way in besides
+# superuser -- being staff (or a teacher/approver) is NOT enough.
+HEALTH_GROUP_DEFAULT = "EduAssess Health"
 
 
 def _setting(name, default=None):
@@ -1294,6 +1297,40 @@ def teacher_group_name() -> str:
 
 def approver_group_name() -> str:
     return _setting("EDUASSESS_APPROVER_GROUP", APPROVER_GROUP_DEFAULT)
+
+
+def health_group_name() -> str:
+    """Auth group whose members may see clinic records (v1.9)."""
+    return _setting("EDUASSESS_HEALTH_GROUP", HEALTH_GROUP_DEFAULT)
+
+
+def is_health_staff(user) -> bool:
+    """Superusers and health-group members only (v1.9 clinic).
+
+    Staff status alone is deliberately NOT enough: clinic staff
+    notes are health-role-only, so a teacher/approver who is not in
+    the health group gets no clinic access.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    return health_group_name() in _user_group_names(user)
+
+
+def currency_label() -> str:
+    """School-configured fee currency label (v1.9), or ``""``.
+
+    Resolution: ``SchoolSettings.currency_label`` row, then the
+    ``EDUASSESS_CURRENCY_LABEL`` Django setting, then ``""``. It is
+    a printed label only -- amounts are never converted.
+    """
+    row = school_settings_row()
+    if row is not None:
+        label = (getattr(row, "currency_label", "") or "").strip()
+        if label:
+            return label
+    return str(_setting("EDUASSESS_CURRENCY_LABEL", "") or "").strip()
 
 
 def separation_of_duties_enabled() -> bool:
@@ -1430,11 +1467,18 @@ def can_decide_moderation(user, proposer_id=None,
 
 
 def ensure_role_groups():
-    """Create the teacher/approver auth groups if missing. Returns them."""
+    """Create the teacher/approver/health auth groups if missing.
+
+    Returns ``(teacher, approver)`` as before (existing callers
+    unpack two); the v1.9 health group is created alongside so
+    clinic access can be granted in the admin, and is available
+    via :func:`health_group_name`.
+    """
     from django.contrib.auth.models import Group
 
     teacher, _ = Group.objects.get_or_create(name=teacher_group_name())
     approver, _ = Group.objects.get_or_create(name=approver_group_name())
+    Group.objects.get_or_create(name=health_group_name())
     return teacher, approver
 
 
@@ -2876,6 +2920,18 @@ def clean_school_settings(values) -> dict:
         cleaned["intervention_rules"] = validate_intervention_rules(
             values.get("intervention_rules")
         )
+    # v1.9 fee currency label likewise: only when supplied, so a
+    # pre-v1.9 backup leaves the stored label untouched.
+    if "currency_label" in values:
+        label = values.get("currency_label")
+        if label is None:
+            label = ""
+        if not isinstance(label, str) or len(label.strip()) > 20:
+            raise ValueError(
+                "currency_label must be a string of at most 20 "
+                "characters"
+            )
+        cleaned["currency_label"] = label.strip()
     # Branding/layout are included only when the caller supplied any
     # of them, so restoring a pre-v0.8 backup (which has none) leaves
     # the stored branding untouched instead of resetting it.
@@ -3539,6 +3595,11 @@ BACKUP_EXCLUDED = [
     "assignments and guardian profiles; restore re-links to existing "
     "accounts and never creates them)",
     "AI provider credentials (environment only; never stored)",
+    "clinic_visits (health records are excluded unless explicitly "
+    "opted in with export_backup(include_clinic=True) or the "
+    "export_backup command's --include-clinic flag; when opted in, "
+    "staff notes are included -- store that file like health "
+    "records)",
 ]
 BACKUP_SECTIONS = (
     "classes", "subjects", "students", "scores", "comment_approvals",
@@ -3591,6 +3652,15 @@ BACKUP_SECTIONS = (
     "rubrics", "learning_objectives", "assignments",
     "assignment_submissions", "meeting_events", "meeting_slots",
     "meeting_bookings",
+    # v1.9 fee invoices (nested line items + recorded payments;
+    # money as strings), library books/copies/loans/reservations
+    # and behaviour records (natural keys). Clinic visits are a
+    # recognised section on import, but export only includes them
+    # on explicit opt-in (see BACKUP_EXCLUDED). Old backups without
+    # these sections still restore unchanged.
+    "fee_invoices", "library_books", "book_copies",
+    "library_loans", "library_reservations", "behaviour_records",
+    "clinic_visits",
     "school_settings", "audit",
 )
 
@@ -3599,13 +3669,27 @@ def _iso_or_none(value):
     return value.isoformat() if value is not None else None
 
 
-def export_backup(include_audit: bool = True) -> dict:
+def export_backup(include_audit: bool = True,
+                  include_clinic: bool = False) -> dict:
     """Whole-school backup dict (JSON-ready), secrets excluded.
 
     Natural keys throughout (student_id, subject name, class
     name+year, term/session) so :func:`import_backup` can upsert
     idempotently into this or another installation.
+
+    Clinic visits (v1.9 health records, staff notes included) are
+    excluded by default. They are exported only on explicit
+    opt-in: ``include_clinic=True``, or ``include_clinic=None``
+    to fall back to the ``EDUASSESS_BACKUP_INCLUDE_CLINIC``
+    Django setting (default ``False``; the ``export_backup``
+    management command passes ``None`` unless ``--include-clinic``
+    is given). The web backup download passes nothing, so it
+    never includes clinic records.
     """
+    if include_clinic is None:
+        include_clinic = bool(
+            _setting("EDUASSESS_BACKUP_INCLUDE_CLINIC", False)
+        )
     from datetime import datetime, timezone as dt_timezone
 
     from eduassess import __version__ as app_version
@@ -3613,9 +3697,12 @@ def export_backup(include_audit: bool = True) -> dict:
     from .models import (
         Announcement, AssessmentComponent, Assignment,
         AssignmentSubmission, Attendance,
-        AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-        DomainRating, ExamSlot, GuardianProfile, LearningObjective,
-        MeetingBooking, MeetingEvent, MeetingSlot, ModerationRecord,
+        AttendanceRecord, AuditLog, BehaviourRecord, BookCopy,
+        ClinicVisit, CommentApproval, ComponentScore,
+        DomainRating, ExamSlot, FeeInvoice, GuardianProfile,
+        LearningObjective, LibraryBook, LibraryLoan,
+        LibraryReservation, MeetingBooking, MeetingEvent,
+        MeetingSlot, ModerationRecord,
         PromotionDecision, PromotionRecord, Question, Quiz,
         QuizAttempt, QuizQuestion, Remark, ReportRelease, Rubric,
         SchoolClass, SchoolSettings, Score, Student,
@@ -3654,6 +3741,8 @@ def export_backup(include_audit: bool = True) -> dict:
                     if row.school_class_id else ""
                 ),
                 "is_active": row.is_active,
+                # v1.9 additive: behaviour-points house name.
+                "house": row.house,
             }
             for row in Student.objects.select_related("school_class")
         ],
@@ -3914,6 +4003,8 @@ def export_backup(include_audit: bool = True) -> dict:
                 # v1.5 additive settings.
                 "gpa_scale": settings_row.gpa_scale,
                 "intervention_rules": settings_row.intervention_rules,
+                # v1.9 additive: fee currency label.
+                "currency_label": settings_row.currency_label,
             }
             if settings_row is not None else None
         ),
@@ -4216,6 +4307,106 @@ def export_backup(include_audit: bool = True) -> dict:
                 "guardian", "guardian__user",
             )
         ],
+        # v1.9: money serialised as strings (Decimal-exact).
+        "fee_invoices": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "currency_label": row.currency_label,
+                "due_date": _iso_or_none(row.due_date),
+                "notes": row.notes,
+                "line_items": [
+                    {
+                        "description": line.description,
+                        "amount": str(line.amount),
+                    }
+                    for line in row.line_items.all()
+                ],
+                "payments": [
+                    {
+                        "amount": str(payment.amount),
+                        "method_label": payment.method_label,
+                        "reference": payment.reference,
+                        "paid_on": payment.paid_on.isoformat(),
+                        "notes": payment.notes,
+                    }
+                    for payment in row.payments.all()
+                ],
+            }
+            for row in FeeInvoice.objects.select_related(
+                "student"
+            ).prefetch_related("line_items", "payments")
+        ],
+        "library_books": [
+            {
+                "title": row.title,
+                "author": row.author,
+                "isbn": row.isbn,
+                "subject_name": (
+                    row.subject.name if row.subject_id else ""
+                ),
+                "is_active": row.is_active,
+            }
+            for row in LibraryBook.objects.select_related("subject")
+        ],
+        "book_copies": [
+            {
+                "copy_code": row.copy_code,
+                "book_title": row.book.title,
+                "book_author": row.book.author,
+                "book_isbn": row.book.isbn,
+                "status": row.status,
+                "notes": row.notes,
+            }
+            for row in BookCopy.objects.select_related("book")
+        ],
+        "library_loans": [
+            {
+                "copy_code": row.copy.copy_code,
+                "student_id": row.student.student_id,
+                "borrowed_on": row.borrowed_on.isoformat(),
+                "due_on": row.due_on.isoformat(),
+                "returned_on": _iso_or_none(row.returned_on),
+                "notes": row.notes,
+            }
+            for row in LibraryLoan.objects.select_related(
+                "copy", "student"
+            )
+        ],
+        "library_reservations": [
+            {
+                "book_title": row.book.title,
+                "book_author": row.book.author,
+                "book_isbn": row.book.isbn,
+                "student_id": row.student.student_id,
+                "status": row.status,
+                "reserved_at": _iso_or_none(row.reserved_at),
+                "ready_until": _iso_or_none(row.ready_until),
+            }
+            for row in LibraryReservation.objects.select_related(
+                "book", "student"
+            )
+        ],
+        "behaviour_records": [
+            {
+                "student_id": row.student.student_id,
+                "category": row.category,
+                "points": row.points,
+                "occurred_on": row.occurred_on.isoformat(),
+                "summary": row.summary,
+                "detail_notes": row.detail_notes,
+                "detail_notes_staff_only": (
+                    row.detail_notes_staff_only
+                ),
+                # Part of the restore natural key, so identical
+                # same-day records stay distinct.
+                "created_at": _iso_or_none(row.created_at),
+            }
+            for row in BehaviourRecord.objects.select_related(
+                "student"
+            ).order_by("created_at", "id")
+        ],
         "audit": [
             {
                 "action": row.action,
@@ -4230,11 +4421,34 @@ def export_backup(include_audit: bool = True) -> dict:
             .order_by("created_at", "id")
         ] if include_audit else [],
     }
+    excluded = list(BACKUP_EXCLUDED)
+    if include_clinic:
+        # Explicit opt-in only (see docstring): staff notes ARE
+        # included, so the file must be stored like health records.
+        data["clinic_visits"] = [
+            {
+                "student_id": row.student.student_id,
+                "visited_on": row.visited_on.isoformat(),
+                "reason_category": row.reason_category,
+                "guardian_summary": row.guardian_summary,
+                "staff_notes": row.staff_notes,
+                "follow_up_on": _iso_or_none(row.follow_up_on),
+                "created_at": _iso_or_none(row.created_at),
+            }
+            for row in ClinicVisit.objects.select_related(
+                "student"
+            ).order_by("created_at", "id")
+        ]
+        excluded = [
+            entry for entry in excluded
+            if not entry.startswith("clinic_visits")
+        ]
     return {
         "schema_version": BACKUP_SCHEMA_VERSION,
         "exported_at": datetime.now(dt_timezone.utc).isoformat(),
         "app_version": app_version,
-        "excluded": list(BACKUP_EXCLUDED),
+        "excluded": excluded,
+        "clinic_included": bool(include_clinic),
         "data": data,
     }
 
@@ -4323,9 +4537,12 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from .models import (
         Announcement, AssessmentComponent, Assignment,
         AssignmentSubmission, Attendance,
-        AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-        DomainRating, ExamSlot, GuardianProfile, LearningObjective,
-        MeetingBooking, MeetingEvent, MeetingSlot, ModerationRecord,
+        AttendanceRecord, AuditLog, BehaviourRecord, BookCopy,
+        ClinicVisit, CommentApproval, ComponentScore,
+        DomainRating, ExamSlot, FeeInvoice, FeeLineItem, FeePayment,
+        GuardianProfile, LearningObjective, LibraryBook,
+        LibraryLoan, LibraryReservation, MeetingBooking,
+        MeetingEvent, MeetingSlot, ModerationRecord,
         PromotionDecision, PromotionRecord, Question, Quiz,
         QuizAttempt, QuizQuestion, Remark, ReportRelease, Rubric,
         SchoolClass, SchoolSettings, Score, Student,
@@ -4610,6 +4827,61 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 "student__student_id", "status", "created_at",
             )
         },
+        "fee_invoices": {
+            (sid, term, session)
+            for sid, term, session in FeeInvoice.objects.values_list(
+                "student__student_id", "term", "session"
+            )
+        },
+        "library_books": {
+            (title, isbn, author)
+            for title, isbn, author in LibraryBook.objects.values_list(
+                "title", "isbn", "author"
+            )
+        },
+        "book_copies": set(
+            BookCopy.objects.values_list("copy_code", flat=True)
+        ),
+        "library_loans": {
+            (copy_code, sid, borrowed.isoformat(), due.isoformat())
+            for copy_code, sid, borrowed, due in
+            LibraryLoan.objects.values_list(
+                "copy__copy_code", "student__student_id",
+                "borrowed_on", "due_on",
+            )
+        },
+        "library_reservations": {
+            (
+                (title, isbn, author), sid, _iso_or_none(reserved_at),
+            )
+            for title, isbn, author, sid, reserved_at in
+            LibraryReservation.objects.values_list(
+                "book__title", "book__isbn", "book__author",
+                "student__student_id", "reserved_at",
+            )
+        },
+        "behaviour_records": {
+            (
+                sid, occurred.isoformat(), category, points, summary,
+                _iso_or_none(created),
+            )
+            for sid, occurred, category, points, summary, created in
+            BehaviourRecord.objects.values_list(
+                "student__student_id", "occurred_on", "category",
+                "points", "summary", "created_at",
+            )
+        },
+        "clinic_visits": {
+            (
+                sid, visited.isoformat(), reason, guardian_summary,
+                _iso_or_none(created),
+            )
+            for sid, visited, reason, guardian_summary, created in
+            ClinicVisit.objects.values_list(
+                "student__student_id", "visited_on",
+                "reason_category", "guardian_summary", "created_at",
+            )
+        },
         "audit": {
             (action, label, sid, detail, _iso_or_none(created))
             for action, label, sid, detail, created in
@@ -4721,6 +4993,10 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 is_active = record.get("is_active", True)
                 if not isinstance(is_active, bool):
                     raise ValueError("is_active must be true or false")
+                # v1.9 additive; absent in old backups = leave as is.
+                house = None
+                if "house" in record:
+                    house = _backup_str(record, "house")
             except ValueError as exc:
                 report["errors"].append(f"students[{index}]: {exc}")
                 continue
@@ -4731,13 +5007,15 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                     school_class = SchoolClass.objects.get(
                         name=class_name, academic_year=class_year
                     )
+                defaults = {
+                    "full_name": full_name,
+                    "school_class": school_class,
+                    "is_active": is_active,
+                }
+                if house is not None:
+                    defaults["house"] = house
                 Student.objects.update_or_create(
-                    student_id=student_id,
-                    defaults={
-                        "full_name": full_name,
-                        "school_class": school_class,
-                        "is_active": is_active,
-                    },
+                    student_id=student_id, defaults=defaults,
                 )
         # -- scores --------------------------------------------------
         for index, record in enumerate(records("scores")):
@@ -6629,6 +6907,553 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                     row.created_at != created_at
                 ):
                     MeetingBooking.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
+        # -- v1.9 fees/library/behaviour/clinic ----------------------
+        # Absent in old backups. Money arrives as strings and is
+        # parsed Decimal-exact via the core. Nested fee lines and
+        # payments upsert by natural sub-key + occurrence, so
+        # re-importing never duplicates and never deletes rows the
+        # backup does not mention. Clinic visits restore only when
+        # the section is present (export excludes them by default).
+        from datetime import date as _date
+
+        from eduassess.behaviour import (
+            validate_behaviour_points as _validate_points,
+        )
+        from eduassess.fees import (
+            to_decimal as _to_decimal,
+            validate_fee_amount as _validate_fee_amount,
+        )
+        from eduassess.library import (
+            validate_loan_dates as _validate_loan_dates,
+        )
+
+        def _backup_date(record, key, required=True):
+            value = record.get(key)
+            if value is None or value == "":
+                if required:
+                    raise ValueError(f"{key} must be a date")
+                return None
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be an ISO date string")
+            try:
+                return _date.fromisoformat(value.strip())
+            except ValueError:
+                raise ValueError(
+                    f"{key} must be an ISO date string"
+                ) from None
+
+        def _backup_money(record, key):
+            value = record.get(key)
+            if isinstance(value, bool) or value is None:
+                raise ValueError(f"{key} must be an amount string")
+            try:
+                amount = _to_decimal(value)
+            except ValueError:
+                raise ValueError(
+                    f"{key} must be an amount string"
+                ) from None
+            errors = _validate_fee_amount(amount)
+            if errors:
+                raise ValueError(f"{key}: {'; '.join(errors)}")
+            return amount
+
+        def _backup_bool(record, key, default):
+            value = record.get(key, default)
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
+            return value
+
+        def _book_key(record, prefix="book_"):
+            return (
+                _backup_str(record, f"{prefix}title"),
+                _backup_str(record, f"{prefix}isbn"),
+                _backup_str(record, f"{prefix}author"),
+            )
+
+        def _book_row(key):
+            return LibraryBook.objects.filter(
+                title=key[0], isbn=key[1], author=key[2]
+            ).order_by("id").first()
+
+        for index, record in enumerate(records("fee_invoices")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                term = normalise_term(
+                    _backup_str(record, "term") or None
+                )
+                session = _backup_str(record, "session")
+                currency_label = _backup_str(
+                    record, "currency_label"
+                )[:20]
+                due_date = _backup_date(
+                    record, "due_date", required=False
+                )
+                notes = _raw_text(record, "notes")
+                raw_lines = record.get("line_items") or []
+                raw_payments = record.get("payments") or []
+                if not isinstance(raw_lines, list):
+                    raise ValueError("line_items must be a list")
+                if not isinstance(raw_payments, list):
+                    raise ValueError("payments must be a list")
+                lines = []
+                for line in raw_lines:
+                    if not isinstance(line, Mapping):
+                        raise ValueError(
+                            "line_items entries must be objects"
+                        )
+                    description = _backup_str(line, "description")
+                    if not description:
+                        raise ValueError(
+                            "line description must not be empty"
+                        )
+                    lines.append((
+                        description,
+                        _backup_money(line, "amount"),
+                    ))
+                payments = []
+                for payment in raw_payments:
+                    if not isinstance(payment, Mapping):
+                        raise ValueError(
+                            "payments entries must be objects"
+                        )
+                    payments.append({
+                        "amount": _backup_money(payment, "amount"),
+                        "method_label": _backup_str(
+                            payment, "method_label"
+                        )[:100],
+                        "reference": _backup_str(
+                            payment, "reference"
+                        )[:100],
+                        "paid_on": _backup_date(payment, "paid_on"),
+                        "notes": _raw_text(payment, "notes"),
+                    })
+            except ValueError as exc:
+                report["errors"].append(
+                    f"fee_invoices[{index}]: {exc}"
+                )
+                continue
+            note(
+                "fee_invoices", (student_id, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                invoice, _created = FeeInvoice.objects.update_or_create(
+                    student=Student.objects.get(
+                        student_id=student_id
+                    ),
+                    term=term, session=session,
+                    defaults={
+                        "currency_label": currency_label,
+                        "due_date": due_date,
+                        "notes": notes,
+                    },
+                )
+                # Upsert nested rows by sub-key + occurrence.
+                existing_lines = {}
+                for row in invoice.line_items.all():
+                    existing_lines.setdefault(
+                        (row.description, row.amount), []
+                    ).append(row)
+                seen_lines = {}
+                for description, amount in lines:
+                    sub_key = (description, amount)
+                    occurrence = seen_lines.get(sub_key, 0)
+                    seen_lines[sub_key] = occurrence + 1
+                    if occurrence >= len(
+                        existing_lines.get(sub_key, [])
+                    ):
+                        FeeLineItem.objects.create(
+                            invoice=invoice,
+                            description=description, amount=amount,
+                        )
+                existing_payments = {}
+                for row in invoice.payments.all():
+                    existing_payments.setdefault(
+                        (
+                            row.amount, row.method_label,
+                            row.reference, row.paid_on,
+                        ),
+                        [],
+                    ).append(row)
+                seen_payments = {}
+                for payment in payments:
+                    sub_key = (
+                        payment["amount"], payment["method_label"],
+                        payment["reference"], payment["paid_on"],
+                    )
+                    occurrence = seen_payments.get(sub_key, 0)
+                    seen_payments[sub_key] = occurrence + 1
+                    matches = existing_payments.get(sub_key, [])
+                    if occurrence < len(matches):
+                        row = matches[occurrence]
+                        if row.notes != payment["notes"]:
+                            row.notes = payment["notes"]
+                            row.save(
+                                update_fields=["notes", "updated_at"]
+                            )
+                    else:
+                        FeePayment.objects.create(
+                            invoice=invoice, **payment
+                        )
+        for index, record in enumerate(records("library_books")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                title = _backup_str(record, "title")
+                if not title:
+                    raise ValueError("title must not be empty")
+                author = _backup_str(record, "author")
+                isbn = _backup_str(record, "isbn")
+                subject_name = _backup_str(record, "subject_name")
+                if subject_name and (
+                    subject_name not in known["subjects"]
+                ):
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                is_active = _backup_bool(record, "is_active", True)
+            except ValueError as exc:
+                report["errors"].append(
+                    f"library_books[{index}]: {exc}"
+                )
+                continue
+            note(
+                "library_books", (title, isbn, author),
+                dict(record), index,
+            )
+            if not dry_run:
+                row = _book_row((title, isbn, author))
+                if row is None:
+                    row = LibraryBook(
+                        title=title, isbn=isbn, author=author
+                    )
+                row.subject = (
+                    Subject.objects.get(name=subject_name)
+                    if subject_name else None
+                )
+                row.is_active = is_active
+                row.save()
+        for index, record in enumerate(records("book_copies")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                copy_code = _backup_str(record, "copy_code")
+                if not copy_code:
+                    raise ValueError("copy_code must not be empty")
+                book_key = _book_key(record)
+                if book_key not in known["library_books"]:
+                    raise ValueError(
+                        f"unknown book {book_key[0]!r}"
+                    )
+                status = _backup_str(record, "status") or "available"
+                if status not in dict(BookCopy.STATUS_CHOICES):
+                    raise ValueError(f"unknown status {status!r}")
+                notes = _raw_text(record, "notes")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"book_copies[{index}]: {exc}"
+                )
+                continue
+            note("book_copies", copy_code, dict(record), index)
+            if not dry_run:
+                BookCopy.objects.update_or_create(
+                    copy_code=copy_code,
+                    defaults={
+                        "book": _book_row(book_key),
+                        "status": status,
+                        "notes": notes,
+                    },
+                )
+        active_loan_copies = set(
+            LibraryLoan.objects.filter(
+                returned_on__isnull=True
+            ).values_list("copy__copy_code", flat=True)
+        )
+        for index, record in enumerate(records("library_loans")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                copy_code = _backup_str(record, "copy_code")
+                if copy_code not in known["book_copies"]:
+                    raise ValueError(
+                        f"unknown copy {copy_code!r}"
+                    )
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                borrowed_on = _backup_date(record, "borrowed_on")
+                due_on = _backup_date(record, "due_on")
+                returned_on = _backup_date(
+                    record, "returned_on", required=False
+                )
+                errors = _validate_loan_dates(
+                    borrowed_on, due_on, returned_on
+                )
+                if errors:
+                    raise ValueError("; ".join(errors))
+                notes = _raw_text(record, "notes")
+                loan_key = (
+                    copy_code, student_id,
+                    borrowed_on.isoformat(), due_on.isoformat(),
+                )
+                if (
+                    returned_on is None
+                    and copy_code in active_loan_copies
+                    and loan_key not in known["library_loans"]
+                ):
+                    raise ValueError(
+                        f"copy {copy_code!r} already has an "
+                        "active loan"
+                    )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"library_loans[{index}]: {exc}"
+                )
+                continue
+            note("library_loans", loan_key, dict(record), index)
+            if returned_on is None:
+                active_loan_copies.add(copy_code)
+            if not dry_run:
+                from django.db import IntegrityError as _LoanError
+
+                copy_row = BookCopy.objects.get(copy_code=copy_code)
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                row = LibraryLoan.objects.filter(
+                    copy=copy_row, student=student_row,
+                    borrowed_on=borrowed_on, due_on=due_on,
+                ).order_by("id").first()
+                if row is None:
+                    row = LibraryLoan(
+                        copy=copy_row, student=student_row,
+                        borrowed_on=borrowed_on, due_on=due_on,
+                    )
+                row.returned_on = returned_on
+                row.notes = notes
+                try:
+                    with transaction.atomic():
+                        row.save()
+                except _LoanError:
+                    report["errors"].append(
+                        f"library_loans[{index}]: copy "
+                        f"{copy_code!r} already has an active "
+                        "loan; skipped"
+                    )
+                    continue
+        for index, record in enumerate(
+            records("library_reservations")
+        ):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                book_key = _book_key(record)
+                if book_key not in known["library_books"]:
+                    raise ValueError(
+                        f"unknown book {book_key[0]!r}"
+                    )
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                status = _backup_str(record, "status") or "waiting"
+                if status not in dict(
+                    LibraryReservation.STATUS_CHOICES
+                ):
+                    raise ValueError(f"unknown status {status!r}")
+                reserved_at = _parse_backup_datetime(
+                    record.get("reserved_at")
+                )
+                ready_until = _backup_date(
+                    record, "ready_until", required=False
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"library_reservations[{index}]: {exc}"
+                )
+                continue
+            note(
+                "library_reservations",
+                (book_key, student_id, _iso_or_none(reserved_at)),
+                dict(record), index,
+            )
+            if not dry_run:
+                book_row = _book_row(book_key)
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                existing = LibraryReservation.objects.filter(
+                    book=book_row, student=student_row,
+                )
+                if reserved_at is not None:
+                    existing = existing.filter(
+                        reserved_at=reserved_at
+                    )
+                row = existing.order_by("id").first()
+                if row is None:
+                    row = LibraryReservation(
+                        book=book_row, student=student_row
+                    )
+                row.status = status
+                row.ready_until = ready_until
+                row.save()
+                if reserved_at is not None and (
+                    row.reserved_at != reserved_at
+                ):
+                    LibraryReservation.objects.filter(
+                        pk=row.pk
+                    ).update(reserved_at=reserved_at)
+        for index, record in enumerate(records("behaviour_records")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                category = _backup_str(record, "category") or "other"
+                points = record.get("points")
+                errors = _validate_points(points)
+                if errors:
+                    raise ValueError("; ".join(errors))
+                occurred_on = _backup_date(record, "occurred_on")
+                summary = _backup_str(record, "summary")
+                if not summary:
+                    raise ValueError("summary must not be empty")
+                detail_notes = _raw_text(record, "detail_notes")
+                staff_only = _backup_bool(
+                    record, "detail_notes_staff_only", True
+                )
+                created_at = _parse_backup_datetime(
+                    record.get("created_at")
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"behaviour_records[{index}]: {exc}"
+                )
+                continue
+            note(
+                "behaviour_records",
+                (
+                    student_id, occurred_on.isoformat(), category,
+                    points, summary, _iso_or_none(created_at),
+                ),
+                dict(record), index,
+            )
+            if not dry_run:
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                existing = BehaviourRecord.objects.filter(
+                    student=student_row, occurred_on=occurred_on,
+                    category=category, points=points,
+                    summary=summary,
+                )
+                if created_at is not None:
+                    existing = existing.filter(
+                        created_at=created_at
+                    )
+                row = existing.order_by("id").first()
+                if row is None:
+                    row = BehaviourRecord(
+                        student=student_row,
+                        occurred_on=occurred_on, category=category,
+                        points=points, summary=summary,
+                    )
+                row.detail_notes = detail_notes
+                row.detail_notes_staff_only = staff_only
+                row.save()
+                if created_at is not None and (
+                    row.created_at != created_at
+                ):
+                    BehaviourRecord.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
+        # Clinic visits restore only when the section is present;
+        # export excludes them unless explicitly opted in.
+        for index, record in enumerate(records("clinic_visits")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                visited_on = _backup_date(record, "visited_on")
+                reason_category = _backup_str(
+                    record, "reason_category"
+                )[:100]
+                guardian_summary = _raw_text(
+                    record, "guardian_summary"
+                )
+                staff_notes = _raw_text(record, "staff_notes")
+                follow_up_on = _backup_date(
+                    record, "follow_up_on", required=False
+                )
+                if (
+                    follow_up_on is not None
+                    and follow_up_on < visited_on
+                ):
+                    raise ValueError(
+                        "follow_up_on must not be before visited_on"
+                    )
+                created_at = _parse_backup_datetime(
+                    record.get("created_at")
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"clinic_visits[{index}]: {exc}"
+                )
+                continue
+            note(
+                "clinic_visits",
+                (
+                    student_id, visited_on.isoformat(),
+                    reason_category, guardian_summary,
+                    _iso_or_none(created_at),
+                ),
+                dict(record), index,
+            )
+            if not dry_run:
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                existing = ClinicVisit.objects.filter(
+                    student=student_row, visited_on=visited_on,
+                    reason_category=reason_category,
+                    guardian_summary=guardian_summary,
+                )
+                if created_at is not None:
+                    existing = existing.filter(
+                        created_at=created_at
+                    )
+                row = existing.order_by("id").first()
+                if row is None:
+                    row = ClinicVisit(
+                        student=student_row, visited_on=visited_on,
+                        reason_category=reason_category,
+                        guardian_summary=guardian_summary,
+                    )
+                row.staff_notes = staff_notes
+                row.follow_up_on = follow_up_on
+                row.save()
+                if created_at is not None and (
+                    row.created_at != created_at
+                ):
+                    ClinicVisit.objects.filter(pk=row.pk).update(
                         created_at=created_at
                     )
         # -- school settings -------------------------------------------

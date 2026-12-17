@@ -40,5 +40,9 @@
   <li><a href="{% url 'eduassess:portal_assignments' student.pk %}">Assignments</a></li>
   <li><a href="{% url 'eduassess:portal_mastery' student.pk %}">Learning mastery</a></li>
   <li><a href="{% url 'eduassess:portal_meetings' student.pk %}">Parent-teacher meetings</a></li>
+  <li><a href="{% url 'eduassess:portal_fees' student.pk %}">Fees</a></li>
+  <li><a href="{% url 'eduassess:portal_library' student.pk %}">Library</a></li>
+  <li><a href="{% url 'eduassess:portal_behaviour' student.pk %}">Behaviour points</a></li>
+  <li><a href="{% url 'eduassess:portal_clinic' student.pk %}">Clinic visits</a></li>
 </ul>
 {% endblock %}

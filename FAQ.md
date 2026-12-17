@@ -105,6 +105,25 @@ in the portal, one per child per event, clash-proof; there is no
 external calendar and nothing is emailed. Details:
 [docs/assignments-rubrics-mastery-meetings.md](docs/assignments-rubrics-mastery-meetings.md).
 
+## Does EduAssess take fee payments online? Who sees clinic records?
+
+No. From v1.9.0 the fees ledger is **recorded-only**: staff record
+payments the school already received (cash, transfer, and so on,
+with the school's own reference) against an invoice, and balances,
+overpayment credit, printable invoices/receipts and a defaulter
+list are computed from those records. There is no payment
+gateway, nothing is charged, and no card or bank credentials are
+held. The currency label is text the school configures; amounts
+are never converted. The same release adds library loans and
+reservations, behaviour points (house or class totals, with
+deliberately no public leaderboard of negative points), and a
+clinic log that only the designated health role group
+(`EduAssess Health` by default) and superusers can open —
+ordinary staff cannot, every access is audited, guardians see
+only their own child's summary, and clinic visits are excluded
+from backups unless the explicit `--include-clinic` flag is used.
+Details: [docs/fees-library-behaviour-clinic.md](docs/fees-library-behaviour-clinic.md).
+
 ## How do guardian report links work?
 
 Staff can issue a signed, expiring, revocable link per student and

@@ -307,3 +307,15 @@ msgstr ""
 
 msgid "Meetings"
 msgstr ""
+
+msgid "Fees"
+msgstr ""
+
+msgid "Library"
+msgstr ""
+
+msgid "Behaviour"
+msgstr ""
+
+msgid "Clinic"
+msgstr ""

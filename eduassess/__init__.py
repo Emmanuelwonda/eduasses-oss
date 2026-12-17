@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -110,6 +110,26 @@ from .rubrics import (
     RubricLevel, grade_rubric, parse_rubric_spec, render_rubric_html,
     rubric_from_dicts, rubric_to_dicts, validate_rubric,
 )
+# Added in 1.9.0 (additive; see docs/api-stability.md).
+from .behaviour import (
+    BEHAVIOUR_CATEGORIES, BehaviourRecordInfo, PointsSummary,
+    points_by_group, points_by_student, summarise_points,
+    validate_behaviour_points,
+)
+from .clinic import (
+    ClinicVisitInfo, clinic_visit_counts, guardian_clinic_summary,
+)
+from .fees import (
+    FEE_STATUSES, DefaulterSummary, FeeLineInfo, FeePaymentInfo,
+    InvoiceSummary, defaulter_summary, format_money, invoice_summary,
+    render_invoice_html, render_invoice_pdf, render_receipt_html,
+    render_receipt_pdf, to_decimal, validate_fee_amount,
+)
+from .library import (
+    LOAN_STATUSES, RESERVATION_STATUSES, LoanInfo, ReservationInfo,
+    is_overdue, loan_status, next_reservation, overdue_days,
+    reservation_queue, validate_loan_dates,
+)
 
 __all__ = [
     "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
@@ -183,4 +203,20 @@ __all__ = [
     "RubricGrade", "validate_rubric", "rubric_from_dicts",
     "rubric_to_dicts", "parse_rubric_spec", "grade_rubric",
     "render_rubric_html",
+    # Added in 1.9.0 (additive; see docs/api-stability.md).
+    "FEE_STATUSES", "FeeLineInfo", "FeePaymentInfo",
+    "InvoiceSummary", "DefaulterSummary", "to_decimal",
+    "validate_fee_amount", "invoice_summary", "format_money",
+    "defaulter_summary", "render_invoice_html",
+    "render_invoice_pdf", "render_receipt_html",
+    "render_receipt_pdf",
+    "LOAN_STATUSES", "RESERVATION_STATUSES", "LoanInfo",
+    "ReservationInfo", "loan_status", "is_overdue",
+    "overdue_days", "validate_loan_dates", "next_reservation",
+    "reservation_queue",
+    "BEHAVIOUR_CATEGORIES", "BehaviourRecordInfo",
+    "PointsSummary", "validate_behaviour_points",
+    "summarise_points", "points_by_student", "points_by_group",
+    "ClinicVisitInfo", "guardian_clinic_summary",
+    "clinic_visit_counts",
 ]

@@ -1,6 +1,6 @@
 # Documentation index
 
-EduAssess OSS v1.8.0 builds additively on the v1.0.0 code/API
+EduAssess OSS v1.9.0 builds additively on the v1.0.0 code/API
 stability release. It is built and
 tested with synthetic data only, has no live school users yet, and the
 AI comment feature defaults to a labelled mock provider — see the
@@ -82,6 +82,14 @@ AI comment feature defaults to a labelled mock provider — see the
   selections, learning-objective mastery with denominators and a
   minimum-evidence rule, and clash-proof parent-teacher meeting
   booking (v1.8.0).
+- [Fees, library, behaviour & clinic](fees-library-behaviour-clinic.md)
+  — recorded-only fees ledger with no payment gateway (Decimal
+  balances, invoice/receipt printing, defaulter denominators),
+  library loans/reservations with overdue list, behaviour points
+  with house/class totals and no negative leaderboard, and a
+  privacy-strict clinic log restricted to the designated health
+  role group, audited, excluded from backups by default
+  (v1.9.0).
 - [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
   table, HTTPS and guardian-link notes, backups.
 

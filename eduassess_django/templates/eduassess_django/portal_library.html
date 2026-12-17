@@ -1,0 +1,17 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Library - {{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Library - {{ student.full_name }}</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back to {{ student.full_name }}</a></p>
+<h2>Loans</h2>
+{% if loan_rows %}<table><caption>Library loans for {{ student.full_name }}</caption>
+<tr><th scope="col">Book</th><th scope="col">Copy</th><th scope="col">Borrowed</th><th scope="col">Due</th><th scope="col">Returned</th><th scope="col">Status</th></tr>
+{% for row in loan_rows %}<tr><td>{{ row.loan.copy.book.title }}</td><td>{{ row.loan.copy.copy_code }}</td><td>{{ row.loan.borrowed_on }}</td><td>{{ row.loan.due_on }}</td><td>{{ row.loan.returned_on|default:"-" }}</td><td>{% if row.overdue %}<strong>Overdue ({{ row.overdue_days }} day{{ row.overdue_days|pluralize }})</strong>{% else %}{{ row.status }}{% endif %}</td></tr>{% endfor %}
+</table>{% else %}<p>No library loans yet.</p>{% endif %}
+<h2>Reservations</h2>
+{% if reservations %}<table><caption>Library reservations for {{ student.full_name }}</caption>
+<tr><th scope="col">Book</th><th scope="col">Status</th><th scope="col">Reserved at</th><th scope="col">Ready until</th></tr>
+{% for r in reservations %}<tr><td>{{ r.book.title }}</td><td>{{ r.get_status_display }}</td><td>{{ r.reserved_at }}</td><td>{{ r.ready_until|default:"-" }}</td></tr>{% endfor %}
+</table>{% else %}<p>No reservations yet.</p>{% endif %}
+{% endblock %}

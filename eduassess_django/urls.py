@@ -7,7 +7,13 @@ Include from a host project, e.g.::
 Staff views are gated by ``views.staff_required`` (HTML) and
 ``views.api_staff_required`` / ``views.api_auth_required`` (JSON API,
 403 JSON instead of a redirect; staff session or scoped API key).
-v1.8 adds ``assignments/`` (+ detail, CA-component apply, public
+v1.9 adds ``fees/`` (+ detail, printable invoice/receipt
+HTML+PDF, ``fees/defaulters/``; whole-school sensitive, recorded
+payments only -- no gateway), ``library/`` (+ loans/return,
+reservations), ``behaviour/`` (house/class totals, no negative
+leaderboard), ``clinic/`` (health-role staff only, audited) and
+guardian-portal fees/library/behaviour/clinic for the guardian's
+own child. v1.8 adds ``assignments/`` (+ detail, CA-component apply, public
 ``assignment-submit/<code>/``), ``rubrics/`` (+ printable sheet),
 ``objectives/`` (+ class mastery heatmap, student mastery),
 ``meetings/`` (+ roster), guardian-portal assignments/mastery/
@@ -48,7 +54,7 @@ from django.urls import path
 from . import (
     class_tools, comment_analytics_views, exam_tools, insights,
     learning_tools, moderation, portal, promotion_batch, quiz_tools,
-    registers, views,
+    registers, school_tools, views,
 )
 
 app_name = "eduassess"
@@ -234,6 +240,55 @@ urlpatterns = [
         "portal/students/<int:pk>/meetings/",
         learning_tools.portal_meetings,
         name="portal_meetings",
+    ),
+    # v1.9: fees, library, behaviour points, clinic visits.
+    path("fees/", school_tools.fees_page, name="fees"),
+    path("fees/defaulters/", school_tools.fee_defaulters,
+         name="fee_defaulters"),
+    path("fees/<int:pk>/", school_tools.fee_detail,
+         name="fee_detail"),
+    path("fees/<int:pk>/invoice/", school_tools.fee_invoice_html,
+         name="fee_invoice"),
+    path("fees/<int:pk>/invoice.pdf", school_tools.fee_invoice_pdf,
+         name="fee_invoice_pdf"),
+    path(
+        "fees/<int:pk>/payments/<int:payment_id>/receipt/",
+        school_tools.fee_receipt_html, name="fee_receipt",
+    ),
+    path(
+        "fees/<int:pk>/payments/<int:payment_id>/receipt.pdf",
+        school_tools.fee_receipt_pdf, name="fee_receipt_pdf",
+    ),
+    path("library/", school_tools.library_page, name="library"),
+    path("library/loans/", school_tools.library_loans,
+         name="library_loans"),
+    path(
+        "library/loans/<int:pk>/return/",
+        school_tools.library_loan_return, name="library_loan_return",
+    ),
+    path("library/reservations/",
+         school_tools.library_reservations,
+         name="library_reservations"),
+    path("behaviour/", school_tools.behaviour_page,
+         name="behaviour"),
+    path("clinic/", school_tools.clinic_page, name="clinic"),
+    path("clinic/<int:pk>/", school_tools.clinic_detail,
+         name="clinic_detail"),
+    path(
+        "portal/students/<int:pk>/fees/",
+        school_tools.portal_fees, name="portal_fees",
+    ),
+    path(
+        "portal/students/<int:pk>/library/",
+        school_tools.portal_library, name="portal_library",
+    ),
+    path(
+        "portal/students/<int:pk>/behaviour/",
+        school_tools.portal_behaviour, name="portal_behaviour",
+    ),
+    path(
+        "portal/students/<int:pk>/clinic/",
+        school_tools.portal_clinic, name="portal_clinic",
     ),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),

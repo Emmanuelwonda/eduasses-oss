@@ -1,0 +1,26 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Behaviour points - EduAssess{% endblock %}
+{% block content %}
+<h1>Behaviour points</h1>
+<p>Totals are shown by {{ group_label|lower }} with positive and negative points kept separate. There is no ranking of students by negative points.</p>
+<p>Overall: <strong>+{{ overall.positive }} positive</strong>, {{ overall.negative }} negative, net {{ overall.net }} from {{ overall.record_count }} record{{ overall.record_count|pluralize }}.</p>
+{% if group_rows %}<table><caption>{{ group_label }} totals</caption>
+<tr><th scope="col">{{ group_label }}</th><th scope="col">Positive</th><th scope="col">Negative</th><th scope="col">Net</th><th scope="col">Records</th></tr>
+{% for row in group_rows %}<tr><td>{{ row.group }}</td><td><strong>+{{ row.summary.positive }}</strong></td><td>{{ row.summary.negative }}</td><td>{{ row.summary.net }}</td><td>{{ row.summary.record_count }}</td></tr>{% endfor %}
+</table>{% else %}<p>No behaviour records yet.</p>{% endif %}
+<h2>Recent records{% if record_count > records|length %} (showing {{ records|length }} of {{ record_count }}){% endif %}</h2>
+{% if records %}<table><caption>Recent behaviour records</caption>
+<tr><th scope="col">Date</th><th scope="col">Student</th><th scope="col">Category</th><th scope="col">Points</th><th scope="col">Summary (guardian-visible)</th><th scope="col">Detail notes</th></tr>
+{% for r in records %}<tr><td>{{ r.occurred_on }}</td><td>{{ r.student.full_name }} ({{ r.student.student_id }})</td><td>{{ r.get_category_display }}</td><td>{% if r.points > 0 %}<strong>+{{ r.points }}</strong>{% else %}{{ r.points }}{% endif %}</td><td>{{ r.summary }}</td><td>{% if r.detail_notes %}{{ r.detail_notes|linebreaksbr }}{% if r.detail_notes_staff_only %} <em>(staff only)</em>{% endif %}{% else %}-{% endif %}</td></tr>{% endfor %}
+</table>{% endif %}
+<h2>Record behaviour points</h2>
+<form method="post" action="">{% csrf_token %}
+<p><label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }} ({{ s.student_id }}){% if s.school_class %} - {{ s.school_class }}{% endif %}</option>{% endfor %}</select></label>
+<label>Category <select name="category">{% for value, label in categories %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+<label>Points (positive or negative, never zero) <input type="number" name="points" step="1" required></label>
+<label>Date <input type="date" name="occurred_on" value="{{ today|date:'Y-m-d' }}"></label></p>
+<p><label>Summary (guardians see this)<br><input type="text" name="summary" maxlength="300" size="60" required></label></p>
+<p><label>Detail notes<br><textarea name="detail_notes" rows="3"></textarea></label></p>
+<p><label><input type="checkbox" name="detail_notes_staff_only" checked> Detail notes are staff-only (guardians do not see them)</label></p>
+<button type="submit">Save record</button></form>
+{% endblock %}

@@ -615,3 +615,50 @@ are **added** to the stable surface from 1.5.0:
   `meeting_slots` and `meeting_bookings` (older backups without
   them still restore unchanged; submission access-code hashes
   are excluded from backups, like other secrets).
+
+## Additions in 1.9.0 (additive)
+
+1.9.0 is a minor release: everything frozen above and the
+1.1.0-1.8.0 additions are unchanged, and the following are
+**added** to the stable surface from 1.9.0:
+
+- Core modules `eduassess.fees` (`FEE_STATUSES`, `FeeLineInfo`,
+  `FeePaymentInfo`, `InvoiceSummary`, `DefaulterSummary`,
+  `to_decimal`, `validate_fee_amount`, `invoice_summary`,
+  `format_money`, `defaulter_summary`, `render_invoice_html`,
+  `render_invoice_pdf`, `render_receipt_html`,
+  `render_receipt_pdf`), `eduassess.library` (`LOAN_STATUSES`,
+  `RESERVATION_STATUSES`, `LoanInfo`, `ReservationInfo`,
+  `loan_status`, `is_overdue`, `overdue_days`,
+  `validate_loan_dates`, `next_reservation`,
+  `reservation_queue`), `eduassess.behaviour`
+  (`BEHAVIOUR_CATEGORIES`, `BehaviourRecordInfo`,
+  `PointsSummary`, `validate_behaviour_points`,
+  `summarise_points`, `points_by_student`, `points_by_group`)
+  and `eduassess.clinic` (`ClinicVisitInfo`,
+  `guardian_clinic_summary`, `clinic_visit_counts`), pure and
+  zero-dependency, exported from `eduassess.__all__`. Money is
+  `Decimal`; fees are recorded-only (no payment gateway, no
+  currency conversion); behaviour has no negative-points
+  leaderboard function; `ClinicVisitInfo` has no staff-notes or
+  diagnosis fields and `guardian_clinic_summary` drops them.
+- Django `FeeInvoice`, `FeeLineItem`, `FeePayment`,
+  `LibraryBook`, `BookCopy`, `LibraryLoan`,
+  `LibraryReservation`, `BehaviourRecord` and `ClinicVisit`
+  models (migration `0017`, including `Student.house` and
+  `SchoolSettings.currency_label`). Pages `fees/` (+ detail,
+  `invoice/`, `invoice.pdf`, payment `receipt/` + `.pdf`,
+  `defaulters/`), `library/` (+ `loans/`, `reservations/`),
+  `behaviour/`, `clinic/` (+ detail; designated health role
+  group `EDUASSESS_HEALTH_GROUP` plus superusers only, audited)
+  and guardian portal
+  `portal/students/<pk>/fees|library|behaviour|clinic/` (own
+  child only). One active library loan per copy is enforced by
+  a conditional unique constraint.
+- Additive backup sections `fee_invoices`, `library_books`,
+  `book_copies`, `library_loans`, `library_reservations` and
+  `behaviour_records` (older backups without them still restore
+  unchanged). Clinic visits are excluded from backups by
+  default and appear as `clinic_visits` only under the explicit
+  opt-in (`export_backup(include_clinic=True)` /
+  `manage.py export_backup --include-clinic`).

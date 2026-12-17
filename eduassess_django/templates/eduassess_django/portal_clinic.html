@@ -1,0 +1,11 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Clinic - {{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Clinic visits - {{ student.full_name }}</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back to {{ student.full_name }}</a></p>
+{% if rows %}<table><caption>Clinic visit summaries for {{ student.full_name }}</caption>
+<tr><th scope="col">Date</th><th scope="col">Reason category</th><th scope="col">Summary</th><th scope="col">Follow-up</th></tr>
+{% for row in rows %}<tr><td>{{ row.visited_on }}</td><td>{{ row.reason_category|default:"-" }}</td><td>{{ row.guardian_summary|default:"-" }}</td><td>{{ row.follow_up_on|default:"-" }}</td></tr>{% endfor %}
+</table>{% else %}<p>No clinic visits recorded yet.</p>{% endif %}
+{% endblock %}

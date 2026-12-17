@@ -1,0 +1,44 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}{{ invoice.invoice_ref }} - Fees - EduAssess{% endblock %}
+{% block content %}
+<h1>Invoice {{ invoice.invoice_ref }}</h1>
+<p><a href="{% url 'eduassess:fees' %}">Back to fees</a></p>
+<p>{{ invoice.student.full_name }} ({{ invoice.student.student_id }}){% if invoice.student.school_class %} - {{ invoice.student.school_class }}{% endif %}<br>
+{{ invoice.term }}{% if invoice.session %} - {{ invoice.session }}{% endif %}{% if invoice.due_date %} - due {{ invoice.due_date }}{% endif %}</p>
+{% if invoice.notes %}<p>{{ invoice.notes|linebreaksbr }}</p>{% endif %}
+<table><caption>Invoice summary</caption>
+<tr><th scope="row">Total</th><td>{{ total_text }}</td></tr>
+<tr><th scope="row">Paid</th><td>{{ paid_text }}</td></tr>
+<tr><th scope="row">Balance</th><td>{{ balance_text }}</td></tr>
+<tr><th scope="row">Overpaid / credit</th><td>{{ overpaid_text }}</td></tr>
+<tr><th scope="row">Status</th><td>{{ summary.status }}</td></tr>
+</table>
+<p><a href="{% url 'eduassess:fee_invoice' invoice.pk %}">Printable invoice</a> |
+<a href="{% url 'eduassess:fee_invoice_pdf' invoice.pk %}">Invoice PDF</a></p>
+<h2>Fee lines</h2>
+{% if line_items %}<table><caption>Fee lines</caption>
+<tr><th scope="col">Description</th><th scope="col">Amount</th></tr>
+{% for line in line_items %}<tr><td>{{ line.description }}</td><td>{{ line.amount }}</td></tr>{% endfor %}
+</table>{% else %}<p>No fee lines yet.</p>{% endif %}
+<form method="post" action="">{% csrf_token %}
+<input type="hidden" name="action" value="add_line">
+<p><label>Description <input type="text" name="description" required></label>
+<label>Amount <input type="text" name="amount" inputmode="decimal" required></label>
+<button type="submit">Add fee line</button></p></form>
+<h2>Payments recorded</h2>
+{% if payments %}<table><caption>Payments recorded by staff</caption>
+<tr><th scope="col">Paid on</th><th scope="col">Amount</th><th scope="col">Method</th><th scope="col">Reference</th><th scope="col">Receipt</th></tr>
+{% for row in payments %}<tr><td>{{ row.payment.paid_on }}</td><td>{{ row.amount_text }}</td><td>{{ row.payment.method_label|default:"-" }}</td><td>{{ row.payment.reference|default:"-" }}</td>
+<td><a href="{% url 'eduassess:fee_receipt' invoice.pk row.payment.pk %}">Receipt</a> | <a href="{% url 'eduassess:fee_receipt_pdf' invoice.pk row.payment.pk %}">PDF</a></td></tr>{% endfor %}
+</table>{% else %}<p>No payments recorded yet.</p>{% endif %}
+<h2>Record a payment</h2>
+<p>Record a payment the school has already received through its usual channels. This does not take payment online.</p>
+<form method="post" action="">{% csrf_token %}
+<input type="hidden" name="action" value="record_payment">
+<p><label>Amount <input type="text" name="amount" inputmode="decimal" required></label>
+<label>Method label <input type="text" name="method_label" placeholder="e.g. cash or transfer"></label>
+<label>Reference <input type="text" name="reference"></label>
+<label>Paid on <input type="date" name="paid_on" value="{{ today|date:'Y-m-d' }}"></label></p>
+<p><label>Notes<br><textarea name="notes" rows="2"></textarea></label></p>
+<button type="submit">Record payment</button></form>
+{% endblock %}

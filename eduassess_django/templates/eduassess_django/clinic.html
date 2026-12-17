@@ -1,0 +1,20 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Clinic - EduAssess{% endblock %}
+{% block content %}
+<h1>Clinic visits</h1>
+<p>Health-role staff only. Every view of this page is audited. Guardians only ever see the guardian summary -- never staff notes. There is no diagnosis field.</p>
+<p>{{ counts.total }} visit{{ counts.total|pluralize }} shown{% if count_rows %}: {% for row in count_rows %}{{ row.reason }}: {{ row.count }} of {{ counts.total }}{% if not forloop.last %}; {% endif %}{% endfor %}{% endif %}.</p>
+{% if visits %}<table><caption>Recent clinic visits</caption>
+<tr><th scope="col">Date</th><th scope="col">Student</th><th scope="col">Reason category</th><th scope="col">Guardian summary</th><th scope="col">Follow-up</th><th scope="col"></th></tr>
+{% for v in visits %}<tr><td>{{ v.visited_on }}</td><td>{{ v.student.full_name }} ({{ v.student.student_id }})</td><td>{{ v.reason_category|default:"-" }}</td><td>{{ v.guardian_summary|default:"-" }}</td><td>{{ v.follow_up_on|default:"-" }}</td><td><a href="{% url 'eduassess:clinic_detail' v.pk %}">Open</a></td></tr>{% endfor %}
+</table>{% else %}<p>No clinic visits recorded yet.</p>{% endif %}
+<h2>Record a visit</h2>
+<form method="post" action="">{% csrf_token %}
+<p><label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }} ({{ s.student_id }}){% if s.school_class %} - {{ s.school_class }}{% endif %}</option>{% endfor %}</select></label>
+<label>Visit date <input type="date" name="visited_on" value="{{ today|date:'Y-m-d' }}"></label>
+<label>Reason category <input type="text" name="reason_category" maxlength="100" placeholder="broad label, e.g. first aid"></label>
+<label>Follow-up date <input type="date" name="follow_up_on"></label></p>
+<p><label>Guardian summary (the only text guardians see)<br><textarea name="guardian_summary" rows="3"></textarea></label></p>
+<p><label>Staff notes (health-role staff only)<br><textarea name="staff_notes" rows="3"></textarea></label></p>
+<button type="submit">Record visit</button></form>
+{% endblock %}

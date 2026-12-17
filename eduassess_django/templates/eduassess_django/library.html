@@ -1,0 +1,26 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Library - EduAssess{% endblock %}
+{% block content %}
+<h1>Library</h1>
+<p><a href="{% url 'eduassess:library_loans' %}">Loans</a> | <a href="{% url 'eduassess:library_reservations' %}">Reservations</a></p>
+{% if books %}<table><caption>Books and copies</caption>
+<tr><th scope="col">Title</th><th scope="col">Author</th><th scope="col">ISBN</th><th scope="col">Subject</th><th scope="col">Active</th><th scope="col">Copies (available / total)</th><th scope="col">Copy codes</th></tr>
+{% for row in books %}<tr><td>{{ row.book.title }}</td><td>{{ row.book.author|default:"-" }}</td><td>{{ row.book.isbn|default:"-" }}</td><td>{{ row.book.subject|default:"-" }}</td><td>{{ row.book.is_active|yesno:"Yes,No" }}</td><td>{{ row.available }} / {{ row.copies|length }}</td>
+<td>{% for copy in row.copies %}{{ copy.copy_code }} ({{ copy.get_status_display }}){% if not forloop.last %}, {% endif %}{% empty %}-{% endfor %}</td></tr>{% endfor %}
+</table>{% else %}<p>No books yet.</p>{% endif %}
+<h2>Add a book</h2>
+<form method="post" action="">{% csrf_token %}
+<input type="hidden" name="action" value="add_book">
+<p><label>Title <input type="text" name="title" required></label>
+<label>Author <input type="text" name="author"></label>
+<label>ISBN <input type="text" name="isbn"></label>
+<label>Subject <select name="subject_id"><option value="">None</option>{% for s in subjects %}<option value="{{ s.pk }}">{{ s.name }}</option>{% endfor %}</select></label>
+<button type="submit">Add book</button></p></form>
+<h2>Add a copy</h2>
+<form method="post" action="">{% csrf_token %}
+<input type="hidden" name="action" value="add_copy">
+<p><label>Book <select name="book_id">{% for row in books %}<option value="{{ row.book.pk }}">{{ row.book.title }}</option>{% endfor %}</select></label>
+<label>Copy code <input type="text" name="copy_code" required></label>
+<label>Notes <input type="text" name="notes"></label>
+<button type="submit">Add copy</button></p></form>
+{% endblock %}

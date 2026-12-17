@@ -1,0 +1,27 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Fees - EduAssess{% endblock %}
+{% block content %}
+<h1>Fees</h1>
+<p>Payments are recorded by staff after they are received through the school's usual channels. EduAssess does not take online payment. Overpayment is shown as overpaid/credit and is never capped.</p>
+<p><a href="{% url 'eduassess:fee_defaulters' %}">Defaulters (balance outstanding)</a></p>
+<form method="get" action="">
+<p><label>Term <input type="text" name="term" value="{{ term }}"></label>
+<label>Session <input type="text" name="session" value="{{ session }}"></label>
+<button type="submit">Filter</button></p>
+</form>
+{% if rows %}<table><caption>Fee invoices ({{ rows|length }})</caption>
+<tr><th scope="col">Reference</th><th scope="col">Student</th><th scope="col">Term</th><th scope="col">Session</th><th scope="col">Due</th><th scope="col">Total</th><th scope="col">Paid</th><th scope="col">Balance</th><th scope="col">Overpaid</th><th scope="col">Status</th><th scope="col"></th></tr>
+{% for row in rows %}<tr><td>{{ row.invoice.invoice_ref }}</td><td>{{ row.invoice.student.full_name }} ({{ row.invoice.student.student_id }})</td><td>{{ row.invoice.term }}</td><td>{{ row.invoice.session|default:"-" }}</td><td>{{ row.invoice.due_date|default:"-" }}</td><td>{{ row.total_text }}</td><td>{{ row.paid_text }}</td><td>{{ row.balance_text }}</td><td>{{ row.overpaid_text }}</td><td>{{ row.summary.status }}</td><td><a href="{% url 'eduassess:fee_detail' row.invoice.pk %}">Open</a></td></tr>{% endfor %}
+</table>{% else %}<p>No fee invoices yet.</p>{% endif %}
+<h2>New invoice</h2>
+<form method="post" action="">{% csrf_token %}
+<p><label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }} ({{ s.student_id }}){% if s.school_class %} - {{ s.school_class }}{% endif %}</option>{% endfor %}</select></label></p>
+<p><label>Term <input type="text" name="term" value="Term 1"></label>
+<label>Session <input type="text" name="session" placeholder="2026/2027"></label>
+<label>Due date <input type="date" name="due_date"></label>
+<label>Currency label <input type="text" name="currency_label" value="{{ default_currency_label }}" maxlength="20"></label></p>
+<p><label>Fee lines, one per line as "Description | amount"<br>
+<textarea name="line_items" rows="5" placeholder="Tuition | 50000&#10;PTA levy | 2000"></textarea></label></p>
+<p><label>Notes<br><textarea name="notes" rows="2"></textarea></label></p>
+<button type="submit">Create invoice</button></form>
+{% endblock %}

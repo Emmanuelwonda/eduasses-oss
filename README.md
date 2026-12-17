@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.8.0 builds additively on the v1.0.0
+> **Honest status:** v1.9.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,39 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.9.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Fees ledger (recorded-only)** — staff `fees/` invoices per
+  student/term with line items, staff-recorded payments (method
+  label + reference), Decimal balances, overpayment shown as
+  credit, printable invoice/receipt HTML/PDF and a defaulter
+  list with denominators (`fees/defaulters/`). **No payment
+  gateway**: nothing is charged, no card/bank credentials held.
+  Currency label is school-configured text, never converted.
+  Guardians see only their own child's fees in the portal.
+- **Library** — books and copies (`library/`), loans with due
+  dates, returns, overdue list and a first-come reservation
+  queue (`library/loans/`, `library/reservations/`); one active
+  loan per copy enforced in the database, returning a copy
+  promotes the next reservation. No fines are computed.
+- **Behaviour points** — positive/negative incident records
+  (`behaviour/`) with house totals when houses are set, else
+  class totals. Deliberately no public leaderboard of negative
+  points. Guardians see their own child's summary; staff-only
+  detail notes never reach the portal.
+- **Clinic / health log (privacy-strict)** — visit records at
+  `clinic/` visible only to the designated health role group
+  (`EDUASSESS_HEALTH_GROUP`, default `EduAssess Health`) plus
+  superusers; ordinary staff get 403. No diagnosis field, no
+  medical claims by the system — staff free text only. Every
+  access is audited, guardians see only their own child's
+  guardian summary, and backups **exclude clinic visits by
+  default** (explicit `--include-clinic` opt-in only).
+- Details: [docs/fees-library-behaviour-clinic.md](docs/fees-library-behaviour-clinic.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.8.0
 

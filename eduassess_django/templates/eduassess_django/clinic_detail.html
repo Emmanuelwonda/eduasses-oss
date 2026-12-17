@@ -1,0 +1,14 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Clinic visit - EduAssess{% endblock %}
+{% block content %}
+<h1>Clinic visit</h1>
+<p><a href="{% url 'eduassess:clinic' %}">Back to clinic visits</a></p>
+<table><caption>Clinic visit detail (health-role staff only)</caption>
+<tr><th scope="row">Student</th><td>{{ visit.student.full_name }} ({{ visit.student.student_id }}){% if visit.student.school_class %} - {{ visit.student.school_class }}{% endif %}</td></tr>
+<tr><th scope="row">Visit date</th><td>{{ visit.visited_on }}</td></tr>
+<tr><th scope="row">Reason category</th><td>{{ visit.reason_category|default:"-" }}</td></tr>
+<tr><th scope="row">Guardian summary</th><td>{{ visit.guardian_summary|default:"-"|linebreaksbr }}</td></tr>
+<tr><th scope="row">Staff notes (health-role only)</th><td>{{ visit.staff_notes|default:"-"|linebreaksbr }}</td></tr>
+<tr><th scope="row">Follow-up</th><td>{{ visit.follow_up_on|default:"-" }}</td></tr>
+</table>
+{% endblock %}

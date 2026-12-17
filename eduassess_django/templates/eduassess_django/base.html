@@ -70,6 +70,10 @@
     <a href="{% url 'eduassess:objectives' %}">{% trans "Learning objectives" %}</a>
     <a href="{% url 'eduassess:mastery' %}">{% trans "Mastery" %}</a>
     <a href="{% url 'eduassess:meetings' %}">{% trans "Meetings" %}</a>
+    <a href="{% url 'eduassess:fees' %}">{% trans "Fees" %}</a>
+    <a href="{% url 'eduassess:library' %}">{% trans "Library" %}</a>
+    <a href="{% url 'eduassess:behaviour' %}">{% trans "Behaviour" %}</a>
+    <a href="{% url 'eduassess:clinic' %}">{% trans "Clinic" %}</a>
     {% endif %}
     {% if user.eduassess_guardian_profile %}
     <a href="{% url 'eduassess:portal_home' %}">{% trans "My children" %}</a>

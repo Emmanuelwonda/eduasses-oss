@@ -1,0 +1,27 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Fees - {{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Fees - {{ student.full_name }}</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back to {{ student.full_name }}</a></p>
+<p>Payments below are recorded by the school. Please pay through the school's usual channels and keep your receipt.</p>
+{% if rows %}{% for row in rows %}
+<h2>{{ row.invoice.invoice_ref }} - {{ row.invoice.term }}{% if row.invoice.session %} - {{ row.invoice.session }}{% endif %}</h2>
+{% if row.invoice.due_date %}<p>Due {{ row.invoice.due_date }}.</p>{% endif %}
+<table><caption>Invoice {{ row.invoice.invoice_ref }}</caption>
+<tr><th scope="row">Total</th><td>{{ row.total_text }}</td></tr>
+<tr><th scope="row">Paid</th><td>{{ row.paid_text }}</td></tr>
+<tr><th scope="row">Balance</th><td>{{ row.balance_text }}</td></tr>
+<tr><th scope="row">Overpaid / credit</th><td>{{ row.overpaid_text }}</td></tr>
+<tr><th scope="row">Status</th><td>{{ row.summary.status }}</td></tr>
+</table>
+{% if row.line_items %}<table><caption>Fee lines</caption>
+<tr><th scope="col">Description</th><th scope="col">Amount</th></tr>
+{% for line in row.line_items %}<tr><td>{{ line.description }}</td><td>{{ line.amount }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if row.payments %}<table><caption>Payments recorded</caption>
+<tr><th scope="col">Paid on</th><th scope="col">Amount</th><th scope="col">Method</th><th scope="col">Reference</th></tr>
+{% for prow in row.payments %}<tr><td>{{ prow.payment.paid_on }}</td><td>{{ prow.amount_text }}</td><td>{{ prow.payment.method_label|default:"-" }}</td><td>{{ prow.payment.reference|default:"-" }}</td></tr>{% endfor %}
+</table>{% else %}<p>No payments recorded yet for this invoice.</p>{% endif %}
+{% endfor %}{% else %}<p>No fee invoices yet.</p>{% endif %}
+{% endblock %}

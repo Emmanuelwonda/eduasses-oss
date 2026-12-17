@@ -2,7 +2,11 @@
 
 The backup contains classes, students, subjects, scores, comment
 approvals, attendance, domain ratings, remarks, promotions, school
-settings and (unless ``--no-audit``) the audit log. Secrets are
+settings and (unless ``--no-audit``) the audit log. Clinic visits
+(health records, staff notes included) are excluded unless
+``--include-clinic`` is given (or the
+``EDUASSESS_BACKUP_INCLUDE_CLINIC`` setting is on) -- store such a
+file like health records. Secrets are
 excluded entirely: no API keys, no guardian-link token hashes, no
 notification recipients, no user accounts/passwords -- the payload
 lists the exclusions under ``excluded``. Restore with the
@@ -30,9 +34,20 @@ class Command(BaseCommand):
             "--no-audit", action="store_true",
             help="Leave the audit log out of the backup.",
         )
+        parser.add_argument(
+            "--include-clinic", action="store_true", default=None,
+            help=(
+                "Include clinic visits (health records, staff "
+                "notes included) in the backup. Excluded by "
+                "default; without this flag the "
+                "EDUASSESS_BACKUP_INCLUDE_CLINIC setting decides "
+                "(default off)."
+            ),
+        )
 
     def handle(self, *args, **options):
-        payload = export_backup(include_audit=not options["no_audit"])
+        payload = export_backup(include_audit=not options["no_audit"],
+                                include_clinic=options["include_clinic"])
         text = json.dumps(payload, indent=2)
         output = options["output"]
         if output:
