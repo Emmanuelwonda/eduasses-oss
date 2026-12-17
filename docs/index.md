@@ -1,6 +1,6 @@
 # Documentation index
 
-EduAssess OSS v1.1.0 builds additively on the v1.0.0 code/API
+EduAssess OSS v1.4.0 builds additively on the v1.0.0 code/API
 stability release. It is built and
 tested with synthetic data only, has no live school users yet, and the
 AI comment feature defaults to a labelled mock provider — see the
@@ -53,6 +53,12 @@ AI comment feature defaults to a labelled mock provider — see the
 - [Guardian access](guardian-access.md) — signed, expiring,
   revocable guardian report links, staff dashboard, API keys, and
   the recorded-only notification outbox.
+- [Guardian portal, releases, announcements & comment quality](guardian-portal-releases-announcements.md)
+  — staff-linked guardian accounts (no self-signup, host provides
+  login), result-release scheduling (no row = released),
+  audience/window announcements with recorded-only notifications,
+  and comment-quality analytics with explicit denominators
+  (v1.4.0).
 - [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
   table, HTTPS and guardian-link notes, backups.
 

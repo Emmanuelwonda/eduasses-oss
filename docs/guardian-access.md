@@ -1,5 +1,11 @@
 # Guardian access, dashboard, API keys, notification outbox (v0.6)
 
+> v1.4.0 adds staff-linked guardian **portal accounts**,
+> result-release scheduling and announcements alongside the signed
+> links below — see
+> [guardian-portal-releases-announcements.md](guardian-portal-releases-announcements.md).
+> The signed-link behaviour on this page is unchanged.
+
 ## Staff dashboard
 
 `dashboard/` (staff only) shows class and student counts, pending

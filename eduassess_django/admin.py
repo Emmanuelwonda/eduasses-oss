@@ -7,9 +7,10 @@ audit log is read-only so its history cannot be rewritten casually.
 from django.contrib import admin
 
 from .models import (
-    ApiKey, Attendance, AttendanceRecord, AuditLog, CommentApproval,
-    DomainRating, GuardianAccessLink, ModerationRecord, NotificationOutbox,
-    PromotionDecision, PromotionRecord, Remark, SchoolClass,
+    Announcement, ApiKey, Attendance, AttendanceRecord, AuditLog,
+    CommentApproval, DomainRating, GuardianAccessLink, GuardianProfile,
+    ModerationRecord, NotificationOutbox, PromotionDecision,
+    PromotionRecord, Remark, ReportRelease, SchoolClass,
     SchoolSettings, Score, Student, StudentSubjectRegistration,
     Subject, TeacherAssignment,
 )
@@ -317,3 +318,51 @@ class ModerationRecordAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(GuardianProfile)
+class GuardianProfileAdmin(admin.ModelAdmin):
+    # Staff normally link guardians via the guardian-admin page,
+    # which only links existing user accounts (no self-signup, no
+    # account creation). The admin inspects/edits the same rows.
+    list_display = ("user", "created_at", "updated_at")
+    search_fields = ("user__username", "students__student_id",
+                     "students__full_name")
+    autocomplete_fields = ("user", "students")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("user__username",)
+
+
+@admin.register(ReportRelease)
+class ReportReleaseAdmin(admin.ModelAdmin):
+    # No row = released (pre-v1.4); release_at blank = explicitly
+    # unreleased. Staff normally use the report-releases page, which
+    # audits every transition; direct admin edits are not audited.
+    list_display = (
+        "school_class", "session", "term", "release_at",
+        "released_by", "updated_at",
+    )
+    list_filter = ("session", "term", "school_class")
+    search_fields = ("school_class__name", "session", "term")
+    autocomplete_fields = ("school_class", "released_by")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("session", "term", "school_class__name")
+
+
+@admin.register(Announcement)
+class AnnouncementAdmin(admin.ModelAdmin):
+    # Staff normally use the announcements page, which records the
+    # recorded-only outbox row on publication and audits changes.
+    # outbox_recorded_at is read-only here so that bookkeeping cannot
+    # be rewritten casually; announcements created directly in the
+    # admin get their outbox record on the next portal/dashboard view
+    # once current.
+    list_display = (
+        "title", "audience", "school_class", "publish_at",
+        "expires_at", "created_by", "outbox_recorded_at",
+    )
+    list_filter = ("audience", "school_class")
+    search_fields = ("title", "body")
+    autocomplete_fields = ("school_class", "created_by")
+    readonly_fields = ("outbox_recorded_at", "created_at", "updated_at")
+    ordering = ("-publish_at", "-id")

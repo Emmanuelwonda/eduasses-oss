@@ -1,0 +1,85 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Guardian portal admin - EduAssess{% endblock %}
+{% block content %}
+<h1>Guardian portal admin</h1>
+<p>Link an existing user account as a guardian of one or more students. EduAssess never creates user accounts and there is no guardian self-signup: create the account in the host project first, then link it here. A guardian sees only their assigned children in the portal; linking grants no staff access.</p>
+
+<h2>Link a guardian</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="link">
+  <p>
+    <label for="id_username">Existing user account</label>
+    <select id="id_username" name="username" required>
+      <option value="">Choose a user</option>
+      {% for user in linkable_users %}
+      <option value="{{ user.get_username }}">{{ user.get_username }}{% if user.is_staff %} (staff){% endif %}</option>
+      {% endfor %}
+    </select>
+  </p>
+  <p>
+    <label for="id_student_pks">Children</label>
+    <select id="id_student_pks" name="student_pks" multiple size="8">
+      {% for student in students %}
+      <option value="{{ student.pk }}">{{ student.full_name }} ({{ student.student_id }}){% if student.school_class %} - {{ student.school_class }}{% endif %}</option>
+      {% endfor %}
+    </select>
+  </p>
+  <button type="submit">Link guardian</button>
+</form>
+
+<h2>Guardian profiles</h2>
+{% if profiles %}
+<table>
+  <caption>Linked guardians and their children</caption>
+  <tr>
+    <th scope="col">User</th><th scope="col">Children</th>
+    <th scope="col">Assign a student</th><th scope="col"></th>
+  </tr>
+  {% for profile in profiles %}
+  <tr>
+    <td>{{ profile.user.get_username }}{% if profile.user.is_staff %} (staff){% endif %}</td>
+    <td>
+      {% for student in profile.students.all %}
+      {{ student.full_name }} ({{ student.student_id }})
+      <form method="post" style="display:inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="unassign">
+        <input type="hidden" name="profile_id" value="{{ profile.pk }}">
+        <input type="hidden" name="student_pk" value="{{ student.pk }}">
+        <button type="submit">Unassign</button>
+      </form><br>
+      {% empty %}
+      No children assigned yet.
+      {% endfor %}
+    </td>
+    <td>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="assign">
+        <input type="hidden" name="profile_id" value="{{ profile.pk }}">
+        <label class="visually-hidden" for="id_assign_{{ profile.pk }}">Student to assign</label>
+        <select id="id_assign_{{ profile.pk }}" name="student_pk" required>
+          <option value="">Choose a student</option>
+          {% for student in students %}
+          <option value="{{ student.pk }}">{{ student.full_name }} ({{ student.student_id }})</option>
+          {% endfor %}
+        </select>
+        <button type="submit">Assign</button>
+      </form>
+    </td>
+    <td>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete_profile">
+        <input type="hidden" name="profile_id" value="{{ profile.pk }}">
+        <button type="submit">Delete profile</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No guardian profiles yet.</p>
+{% endif %}
+{% endblock %}

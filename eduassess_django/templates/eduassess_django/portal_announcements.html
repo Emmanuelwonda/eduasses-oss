@@ -1,0 +1,10 @@
+<h2>Announcements</h2>
+{% for announcement in announcements %}
+<article>
+  <h3>{{ announcement.title }}</h3>
+  <p>{{ announcement.body|linebreaksbr }}</p>
+  <p><small>{{ announcement.audience_label }} &middot; published {{ announcement.publish_at }}{% if announcement.expires_at %} &middot; until {{ announcement.expires_at }}{% endif %}</small></p>
+</article>
+{% empty %}
+<p>No announcements at the moment.</p>
+{% endfor %}

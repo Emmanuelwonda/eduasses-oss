@@ -70,7 +70,8 @@ the body's published scale — are tracked in issue #3.
 
 ## Do notifications actually get sent?
 
-No. The notification outbox is **recorded-only**: report-ready
+No. The notification outbox is **recorded-only** (this includes
+v1.4.0 announcement notifications): report-ready
 email/SMS/WhatsApp records are rendered from real data and stored,
 but nothing is sent, because no sending provider integration ships
 with the project. Unconfigured channels report `not_configured`
@@ -86,6 +87,27 @@ that student's teacher-approved report (HTML + PDF); a bad, expired,
 or revoked link — or a report with no approved comment yet — returns
 the same generic 404, and access is audited. Links are rate-limited.
 Details: [docs/guardian-access.md](docs/guardian-access.md).
+
+## Do guardians get accounts? Can they sign up themselves?
+
+From v1.4.0 there is a guardian portal, but **no self-signup**:
+staff create/select the account and link it to the student(s), and
+the host project provides login and passwords. A guardian sees only
+their linked students' teacher-approved reports (subject to
+result-release scheduling); other students look exactly like
+nonexistent ones. Signed links keep working alongside portal
+accounts. Details:
+[docs/guardian-portal-releases-announcements.md](docs/guardian-portal-releases-announcements.md).
+
+## What does the comment-quality page actually measure?
+
+How teachers decided on drafted comments: approval/edit/reject
+rates over *decided* comments and the median similarity between
+draft and final text, split by AI vs template source, always with
+denominators and a small-sample label under 10 decided. It does
+**not** measure AI quality — heavy editing may mean strict
+teachers or a house style — and mock-provider drafts count under
+the AI row, so demo numbers say nothing about a real provider.
 
 ## Is it safe to import Excel files? Are formulas executed?
 

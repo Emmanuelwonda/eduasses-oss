@@ -238,3 +238,21 @@ msgstr ""
 
 msgid "Class comparison"
 msgstr ""
+
+msgid "Guardian portal admin"
+msgstr ""
+
+msgid "Report releases"
+msgstr ""
+
+msgid "Announcements"
+msgstr ""
+
+msgid "Comment analytics"
+msgstr ""
+
+msgid "My children"
+msgstr ""
+
+msgid "Comment quality"
+msgstr ""

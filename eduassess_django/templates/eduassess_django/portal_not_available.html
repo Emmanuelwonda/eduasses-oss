@@ -1,0 +1,8 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Not available yet - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Not available yet</h1>
+<p>This {{ what }} is not available yet. Please check again later, or contact the school office.</p>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back</a></p>
+{% endblock %}

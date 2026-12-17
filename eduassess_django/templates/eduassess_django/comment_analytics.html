@@ -1,0 +1,63 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Comment quality" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Comment quality" %}{% if session %} &middot; {{ session }}{% endif %}{% if term %} &middot; {{ term }}{% endif %}</h1>
+<p>
+  How teachers decided on drafted report comments, split by draft
+  source. Every rate shows its denominator: approval, edit and
+  reject rates are shares of <em>decided</em> comments
+  (approved + edited + rejected; pending comments are not in that
+  denominator). The median edit similarity compares each kept
+  comment's draft with the final text the teacher approved
+  (1.00 = unchanged, 0.00 = nothing in common) over the
+  <em>n=</em> shown. Rows with fewer than 10 decided comments are
+  labelled <strong>small sample</strong> -- one decision swings
+  their rates, so read them with care.
+</p>
+<p>
+  Honest limits: drafts from the labelled <strong>mock</strong>
+  provider count under the AI row (only drafts stored with provider
+  &ldquo;template&rdquo; count as template), so demo data says
+  nothing about a real AI provider. Similarity measures how much
+  teachers changed the text, <strong>not AI quality</strong> -- a
+  low similarity may mean weak drafts, strict teachers or a house
+  style. No student names are shown on this page.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}" placeholder="Leave blank for all terms"></label>
+  <button type="submit">Show</button>
+</form>
+<p>Blank session/term means all sessions/terms.</p>
+
+<table>
+  <caption>Teacher decisions on drafted comments by source, with denominators</caption>
+  <tr>
+    <th scope="col">Source</th>
+    <th scope="col">Total</th>
+    <th scope="col">Pending</th>
+    <th scope="col">Decided (rate denominator)</th>
+    <th scope="col">Approved as-is</th>
+    <th scope="col">Edited then approved</th>
+    <th scope="col">Rejected</th>
+    <th scope="col">Median edit similarity</th>
+  </tr>
+  {% for row in rows %}
+    <tr>
+      <th scope="row">
+        {{ row.label }}
+        {% if row.bucket.small_sample %}<br><strong>Small sample</strong> (fewer than {{ row.bucket.small_sample_threshold }} decided){% endif %}
+      </th>
+      <td>{{ row.bucket.total }}</td>
+      <td>{{ row.bucket.pending }}</td>
+      <td>n={{ row.bucket.rate_denominator }}</td>
+      <td>{{ row.approval_display }}</td>
+      <td>{{ row.edit_display }}</td>
+      <td>{{ row.reject_display }}</td>
+      <td>{{ row.median_display }}</td>
+    </tr>
+  {% endfor %}
+</table>
+{% endblock %}

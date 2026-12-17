@@ -1,0 +1,48 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Attendance - {{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Attendance &middot; {{ student.full_name }} ({{ student.student_id }})</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back</a></p>
+
+<h2>Term summaries</h2>
+{% if summaries %}
+<table>
+  <caption>Attendance by term (released terms only)</caption>
+  <tr>
+    <th scope="col">Session</th><th scope="col">Term</th>
+    <th scope="col">Present</th><th scope="col">Absent</th>
+    <th scope="col">Total school days</th><th scope="col">%</th>
+    <th scope="col">Source</th>
+  </tr>
+  {% for summary in summaries %}
+  <tr>
+    <td>{{ summary.session|default:"-" }}</td><td>{{ summary.term }}</td>
+    <td>{{ summary.days_present }}</td><td>{{ summary.days_absent }}</td>
+    <td>{{ summary.total_days }}</td>
+    <td>{{ summary.percentage|default_if_none:"-" }}</td>
+    <td>{{ summary.source }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No attendance is available yet.</p>
+{% endif %}
+
+<h2>Daily register</h2>
+{% if records %}
+<table>
+  <caption>Daily attendance register (released terms only, newest first)</caption>
+  <tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Term</th><th scope="col">Status</th></tr>
+  {% for record in records %}
+  <tr>
+    <td>{{ record.date }}</td><td>{{ record.session|default:"-" }}</td>
+    <td>{{ record.term }}</td><td>{{ record.get_status_display }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% if records_truncated %}<p>Showing the 200 most recent register entries.</p>{% endif %}
+{% else %}
+<p>No daily register entries are available yet.</p>
+{% endif %}
+{% endblock %}

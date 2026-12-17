@@ -1,0 +1,70 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Report card - {{ student.full_name }} - {{ school_name }}{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Report card</h1>
+<p>
+  <strong>{{ student.full_name }}</strong> ({{ student.student_id }})
+  {% if student.school_class %}&middot; {{ student.school_class }}{% endif %}
+  &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}
+  &middot; Average: {{ result.average }}
+  {% if result.position and layout.show_position != False %}&middot; Position: {{ result.position }}{% endif %}
+</p>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back</a></p>
+
+<h2>Subjects</h2>
+<table>
+  <caption>Subject totals and grades &middot; {{ term }}</caption>
+  <tr><th scope="col">Subject</th><th scope="col">Total</th><th scope="col">Grade</th></tr>
+  {% for subject in result.subjects %}
+    <tr><td>{{ subject.subject }}</td><td>{{ subject.total }}</td>
+        <td>{{ subject.grade }}</td></tr>
+  {% empty %}
+    <tr><td colspan="3">No subject scores recorded for this term.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Teacher's comment</h2>
+<p>{{ approved_text }}</p>
+
+{% if verification_code %}
+<p>Verification code: <strong>{{ verification_code }}</strong><br>
+The school can check this code against its records to confirm this report.</p>
+{% endif %}
+
+{% if extras.attendance and layout.show_attendance != False %}
+<h2>Attendance</h2>
+<p>Present: {{ extras.attendance.days_present }} &middot;
+   Absent: {{ extras.attendance.days_absent }} &middot;
+   Total school days: {{ extras.attendance.total_days }}</p>
+{% endif %}
+
+{% if extras.domain_ratings and layout.show_domains != False %}
+<h2>Affective and psychomotor domains</h2>
+<table>
+  <caption>Domain ratings (1 to 5, 5 is highest)</caption>
+  <tr><th scope="col">Domain</th><th scope="col">Trait</th><th scope="col">Rating</th></tr>
+  {% for rating in extras.domain_ratings %}
+    <tr><td>{{ rating.domain }}</td><td>{{ rating.trait }}</td>
+        <td>{{ rating.rating }} / 5</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if extras.remarks and layout.show_remarks != False %}
+<h2>Remarks</h2>
+{% for remark in extras.remarks %}
+<p><strong>{{ remark.label }}:</strong> {{ remark.text }}
+   &mdash; {{ remark.author }}</p>
+{% endfor %}
+{% endif %}
+
+{% if extras.promotion and layout.show_promotion != False %}
+<h2>Promotion</h2>
+<p>{{ extras.promotion.label }}</p>
+{% endif %}
+
+{% if layout and layout.footer_text %}
+<footer><p>{{ layout.footer_text }}</p></footer>
+{% endif %}
+{% endblock %}

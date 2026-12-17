@@ -9,7 +9,11 @@ Staff views are gated by ``views.staff_required`` (HTML) and
 403 JSON instead of a redirect; staff session or scoped API key).
 The only public routes are ``guardian/<token>/`` and its PDF: the
 signed token is the sole identifier and every failure is a generic
-404 (see ``views.guardian_report``). v1.3 adds ``moderation/``,
+404 (see ``views.guardian_report``). v1.4 adds the guardian portal
+(``portal/``; host-provided login, linked guardians only),
+``guardian-admin/``, ``report-releases/`` (the release gate also
+covers signed guardian links), ``announcements/`` and
+``comment-analytics/``. v1.3 adds ``moderation/``,
 ``awards/`` (+ certificate HTML/PDF/ZIP), ``simulator/`` (preview
 only, writes nothing) and ``class-comparison/`` (+ CSV), with
 ``api/moderations/`` and ``api/simulator/``. v1.2 adds ``attendance-register/``, ``subject-registration/``,
@@ -21,7 +25,10 @@ limited to assigned classes (API-key requests are unaffected).
 """
 from django.urls import path
 
-from . import insights, moderation, promotion_batch, registers, views
+from . import (
+    comment_analytics_views, insights, moderation, portal,
+    promotion_batch, registers, views,
+)
 
 app_name = "eduassess"
 
@@ -39,6 +46,36 @@ urlpatterns = [
     path("promotion-batch/", promotion_batch.promotion_batch_page, name="promotion_batch"),
     path("term-rollover/", promotion_batch.term_rollover_page, name="term_rollover"),
     path("verify-report/", views.verify_report, name="verify_report"),
+    path("guardian-admin/", portal.guardian_admin, name="guardian_admin"),
+    path("report-releases/", portal.report_releases, name="report_releases"),
+    path("announcements/", portal.announcements_page, name="announcements"),
+    path(
+        "comment-analytics/",
+        comment_analytics_views.comment_quality_page,
+        name="comment_analytics",
+    ),
+    path("portal/", portal.portal_home, name="portal_home"),
+    path("portal/logout/", portal.portal_logout, name="portal_logout"),
+    path(
+        "portal/students/<int:pk>/",
+        portal.portal_student,
+        name="portal_student",
+    ),
+    path(
+        "portal/students/<int:pk>/report/",
+        portal.portal_report,
+        name="portal_report",
+    ),
+    path(
+        "portal/students/<int:pk>/transcript/",
+        portal.portal_transcript,
+        name="portal_transcript",
+    ),
+    path(
+        "portal/students/<int:pk>/attendance/",
+        portal.portal_attendance,
+        name="portal_attendance",
+    ),
     path("moderation/", moderation.moderation_page, name="moderation"),
     path("awards/", insights.awards_page, name="awards"),
     path(

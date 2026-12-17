@@ -5,6 +5,47 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0/1.2.0/1.3.0 additions. Still synthetic data
+only, mock AI provider by default, no live school users or pilot,
+and no real-provider evaluation yet (issue #4). See
+docs/guardian-portal-releases-announcements.md.
+
+### Added
+- Guardian portal: staff-linked guardian accounts (no self-signup;
+  the host project provides login/passwords), each guardian seeing
+  only their linked students' teacher-approved reports, with
+  other students indistinguishable from nonexistent. Signed
+  guardian report links are unchanged and keep working alongside.
+- Result-release scheduling: staff can hold one
+  class/term/session's guardian visibility until a release time
+  and unrelease (clear the time; the row stays explicitly
+  unreleased) to withdraw it. No release row means released
+  (pre-v1.4 behaviour), so upgrading hides nothing; staff
+  visibility is never gated and unreleasing deletes nothing.
+- Announcements: staff notices targeted at a guardian audience,
+  visible only inside their start/end window. Notification rows
+  are recorded in the existing outbox only — nothing is ever sent
+  by this app.
+- Comment-quality analytics (core `eduassess.comment_analytics`:
+  `edit_similarity`, `summarise_comment_quality`, zero-dependency;
+  staff `comment-analytics/` page): approval/edit/reject rates
+  over decided comments and median draft-to-final edit similarity,
+  overall and by source (AI vs template), denominators explicit,
+  rates are no-data (never 0%) when nothing is decided,
+  small-sample label under 10 decided, no student names.
+  Mock-provider drafts count under the AI source; similarity
+  measures teacher edits, not AI quality.
+- Additive backup sections for guardian account links, release
+  settings and announcements (older backups without them still
+  restore; passwords, token hashes and recipients stay excluded).
+
+### Changed
+- Version 1.4.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.4.x.
+
 ## [1.3.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

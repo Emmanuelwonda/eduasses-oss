@@ -446,3 +446,26 @@ stable surface from 1.2.0:
   API results, `moderated_subjects` on broadsheet rows.
 - Additive backup section `moderation_records` (older backups
   without it still restore; restore never re-applies marks).
+
+## Additions in 1.4.0 (additive)
+
+1.4.0 is a minor release: everything frozen above and the
+1.1.0/1.2.0/1.3.0 additions are unchanged, and the following are
+**added** to the stable surface from 1.4.0:
+
+- Core module `eduassess.comment_analytics`
+  (`edit_similarity`, `summarise_comment_quality` — pure,
+  zero-dependency, no student identifiers accepted or returned),
+  exported from `eduassess.__all__`. Rate denominators are decided
+  comments (approved + edited + rejected); rates are `None`, never
+  0, when nothing is decided; unknown sources bucket as `other`.
+- Django guardian portal with staff-linked accounts (no
+  self-signup; host provides login), result-release scheduling
+  (no release row means released; unrelease withdraws guardian
+  visibility without deleting data), audience/window
+  announcements with recorded-only outbox notifications, and the
+  staff `comment-analytics/` page. Signed guardian links are
+  unchanged.
+- Additive backup sections for guardian account links, release
+  settings and announcements (older backups without them still
+  restore; secrets remain excluded).

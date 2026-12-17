@@ -1,0 +1,78 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Announcements - EduAssess{% endblock %}
+{% block content %}
+<h1>Announcements</h1>
+<p>Announcements show in the guardian portal (by audience) and on the staff dashboard while current: from the publish time until the expiry time, if any. Publishing records one recorded-only entry in the notification outbox; EduAssess sends nothing.</p>
+
+<h2>{% if editing %}Edit announcement{% else %}New announcement{% endif %}</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="{% if editing %}update{% else %}create{% endif %}">
+  {% if editing %}<input type="hidden" name="announcement_id" value="{{ editing.pk }}">{% endif %}
+  <p>
+    <label for="id_title">Title</label>
+    <input id="id_title" type="text" name="title" value="{{ form.title }}" maxlength="200" required>
+  </p>
+  <p>
+    <label for="id_body">Body</label>
+    <textarea id="id_body" name="body" rows="4" required>{{ form.body }}</textarea>
+  </p>
+  <p>
+    <label for="id_audience">Audience</label>
+    <select id="id_audience" name="audience" required>
+      {% for value, label in audiences %}
+      <option value="{{ value }}"{% if value == form.audience %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label for="id_class_id">Class (class audience only)</label>
+    <select id="id_class_id" name="class_id">
+      <option value="">No class</option>
+      {% for school_class in classes %}
+      <option value="{{ school_class.pk }}"{% if school_class.pk|stringformat:'s' == form.class_id|stringformat:'s' %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </p>
+  <p>
+    <label for="id_publish_at">Publish at</label>
+    <input id="id_publish_at" type="datetime-local" name="publish_at" value="{{ form.publish_at }}" required>
+    <label for="id_expires_at">Expires at (optional)</label>
+    <input id="id_expires_at" type="datetime-local" name="expires_at" value="{{ form.expires_at }}">
+  </p>
+  <button type="submit">{% if editing %}Save announcement{% else %}Create announcement{% endif %}</button>
+  {% if editing %}<a href="{% url 'eduassess:announcements' %}">Cancel editing</a>{% endif %}
+</form>
+
+<h2>All announcements</h2>
+{% if announcements %}
+<table>
+  <caption>Current, scheduled and expired announcements</caption>
+  <tr>
+    <th scope="col">Title</th><th scope="col">Audience</th>
+    <th scope="col">State</th><th scope="col">Publish at</th>
+    <th scope="col">Expires at</th><th scope="col">Created by</th>
+    <th scope="col">Actions</th>
+  </tr>
+  {% for item in announcements %}
+  <tr>
+    <td>{{ item.row.title }}</td>
+    <td>{{ item.row.audience_label }}</td>
+    <td>{{ item.state }}</td>
+    <td>{{ item.row.publish_at }}</td>
+    <td>{{ item.row.expires_at|default:"-" }}</td>
+    <td>{{ item.row.created_by|default:"-" }}</td>
+    <td>
+      <a href="{% url 'eduassess:announcements' %}?edit={{ item.row.pk }}">Edit</a>
+      <form method="post" style="display:inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete">
+        <input type="hidden" name="announcement_id" value="{{ item.row.pk }}">
+        <button type="submit">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No announcements yet.</p>
+{% endif %}
+{% endblock %}

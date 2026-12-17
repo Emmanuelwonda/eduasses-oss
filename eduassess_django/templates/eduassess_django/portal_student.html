@@ -1,0 +1,40 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}{{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>{{ student.full_name }} ({{ student.student_id }})</h1>
+{% if student.school_class %}<p>{{ student.school_class }}</p>{% endif %}
+<p><a href="{% url 'eduassess:portal_home' %}">Back to my children</a></p>
+
+<h2>Report cards</h2>
+{% if periods %}
+<table>
+  <caption>Terms with recorded scores</caption>
+  <tr><th scope="col">Session</th><th scope="col">Term</th><th scope="col"></th></tr>
+  {% for period in periods %}
+  <tr>
+    <td>{{ period.session|default:"-" }}</td>
+    <td>{{ period.term }}</td>
+    <td>{% if period.released %}<a href="{% url 'eduassess:portal_report' student.pk %}?term={{ period.term|urlencode }}&amp;session={{ period.session|urlencode }}">View report</a>{% else %}Not released yet{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No report cards yet.</p>
+{% endif %}
+<form method="get" action="{% url 'eduassess:portal_report' student.pk %}">
+  <p>
+    <label for="id_session">Session</label>
+    <input id="id_session" type="text" name="session" placeholder="2026/2027">
+    <label for="id_term">Term</label>
+    <input id="id_term" type="text" name="term" value="Term 1">
+    <button type="submit">View report</button>
+  </p>
+</form>
+
+<h2>More</h2>
+<ul>
+  <li><a href="{% url 'eduassess:portal_transcript' student.pk %}">Transcript</a></li>
+  <li><a href="{% url 'eduassess:portal_attendance' student.pk %}">Attendance</a></li>
+</ul>
+{% endblock %}

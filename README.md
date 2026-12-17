@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.3.0 builds additively on the v1.0.0
+> **Honest status:** v1.4.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,32 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.4.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Guardian portal** — staff-linked guardian accounts (no
+  self-signup; the host project provides login/passwords). A
+  guardian sees only their linked students' teacher-approved
+  reports; other students are indistinguishable from nonexistent.
+  Signed guardian links keep working alongside it.
+- **Result-release scheduling** — hold one class/term/session's
+  guardian visibility until a release time, or unrelease (clear
+  the time; the row stays) to withdraw it. No release row =
+  released as before, so upgrading hides nothing; staff
+  visibility is never gated.
+- **Announcements** — staff notices to a chosen guardian audience,
+  visible only inside their start/end window. Notification rows
+  are recorded in the outbox only; nothing is ever sent.
+- **Comment-quality analytics** — staff `comment-analytics/` page
+  (core `eduassess.comment_analytics`): approval/edit/reject rates
+  and median edit similarity by draft source (AI vs template),
+  every figure with its denominator, small-sample labels under 10
+  decided, no student names. Mock-provider drafts count under AI,
+  and similarity measures teacher edits, not AI quality.
+- Details: [docs/guardian-portal-releases-announcements.md](docs/guardian-portal-releases-announcements.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.3.0
 

@@ -2802,7 +2802,9 @@ BACKUP_EXCLUDED = [
     "api_keys (key hashes and prefixes are never exported)",
     "guardian_access_links (token hashes are never exported)",
     "notification_outbox (recipients and message bodies are not exported)",
-    "user accounts and passwords (staff links restore as labels only)",
+    "user accounts and passwords (usernames only, for teacher "
+    "assignments and guardian profiles; restore re-links to existing "
+    "accounts and never creates them)",
     "AI provider credentials (environment only; never stored)",
 ]
 BACKUP_SECTIONS = (
@@ -2822,6 +2824,13 @@ BACKUP_SECTIONS = (
     # moderated marks). Old backups without this section still
     # restore.
     "moderation_records",
+    # v1.4 guardian profiles (username + student_ids; restore
+    # re-links only to users that already exist, skipping and
+    # reporting unknown usernames/students), report releases and
+    # announcements (natural keys; staff links restore by username
+    # when that user exists, otherwise empty). Old backups without
+    # these sections still restore.
+    "guardian_profiles", "report_releases", "announcements",
     "school_settings", "audit",
 )
 
@@ -2842,10 +2851,10 @@ def export_backup(include_audit: bool = True) -> dict:
     from eduassess import __version__ as app_version
 
     from .models import (
-        Attendance, AttendanceRecord, AuditLog, CommentApproval,
-        DomainRating, ModerationRecord, PromotionDecision,
-        PromotionRecord, Remark,
-        SchoolClass, SchoolSettings, Score, Student,
+        Announcement, Attendance, AttendanceRecord, AuditLog,
+        CommentApproval, DomainRating, GuardianProfile,
+        ModerationRecord, PromotionDecision, PromotionRecord, Remark,
+        ReportRelease, SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
 
@@ -3054,6 +3063,56 @@ def export_backup(include_audit: bool = True) -> dict:
                 "reversed_by",
             ).order_by("created_at", "id")
         ],
+        "guardian_profiles": [
+            {
+                "username": _actor_label(row.user),
+                "student_ids": sorted(
+                    student.student_id
+                    for student in row.students.all()
+                ),
+            }
+            for row in GuardianProfile.objects.select_related(
+                "user"
+            ).prefetch_related("students")
+        ],
+        "report_releases": [
+            {
+                "class_name": row.school_class.name,
+                "class_academic_year": row.school_class.academic_year,
+                "term": row.term,
+                "session": row.session,
+                # Null is meaningful: explicitly unreleased.
+                "release_at": _iso_or_none(row.release_at),
+                "released_by_label": _actor_label(row.released_by),
+            }
+            for row in ReportRelease.objects.select_related(
+                "school_class", "released_by"
+            )
+        ],
+        "announcements": [
+            {
+                "title": row.title,
+                "body": row.body,
+                "audience": row.audience,
+                "class_name": (
+                    row.school_class.name if row.school_class_id else None
+                ),
+                "class_academic_year": (
+                    row.school_class.academic_year
+                    if row.school_class_id else None
+                ),
+                "publish_at": _iso_or_none(row.publish_at),
+                "expires_at": _iso_or_none(row.expires_at),
+                "created_by_label": _actor_label(row.created_by),
+                "outbox_recorded_at": _iso_or_none(
+                    row.outbox_recorded_at
+                ),
+                "created_at": _iso_or_none(row.created_at),
+            }
+            for row in Announcement.objects.select_related(
+                "school_class", "created_by"
+            ).order_by("created_at", "id")
+        ],
         "school_settings": (
             {
                 "ca_weight": settings_row.ca_weight,
@@ -3184,10 +3243,10 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from django.db import transaction
 
     from .models import (
-        Attendance, AttendanceRecord, AuditLog, CommentApproval,
-        DomainRating, ModerationRecord, PromotionDecision,
-        PromotionRecord, Remark,
-        SchoolClass, SchoolSettings, Score, Student,
+        Announcement, Attendance, AttendanceRecord, AuditLog,
+        CommentApproval, DomainRating, GuardianProfile,
+        ModerationRecord, PromotionDecision, PromotionRecord, Remark,
+        ReportRelease, SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
 
@@ -3302,6 +3361,26 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 "session", "original_ca_score", "original_exam_score",
                 "proposed_ca_score", "proposed_exam_score", "reason",
                 "created_at",
+            )
+        },
+        "guardian_profiles": set(
+            GuardianProfile.objects.values_list(
+                "user__username", flat=True
+            )
+        ),
+        "report_releases": {
+            (class_name, year, term, session)
+            for class_name, year, term, session in
+            ReportRelease.objects.values_list(
+                "school_class__name",
+                "school_class__academic_year", "term", "session",
+            )
+        },
+        "announcements": {
+            (title, _iso_or_none(publish_at), _iso_or_none(created))
+            for title, publish_at, created in
+            Announcement.objects.values_list(
+                "title", "publish_at", "created_at"
             )
         },
         "audit": {
@@ -3971,6 +4050,201 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 row.save()
                 if created and created_at is not None:
                     ModerationRecord.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
+        # -- v1.4 guardian profiles, releases, announcements ---------
+        # (absent in old backups, which restore unchanged)
+        def _user_by_label(label):
+            if not label:
+                return None
+            from django.contrib.auth import get_user_model
+
+            return get_user_model().objects.filter(
+                username=label
+            ).first()
+
+        for index, record in enumerate(records("guardian_profiles")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                username = _backup_str(record, "username")
+                if not username:
+                    raise ValueError("username is required")
+                raw_ids = record.get("student_ids") or []
+                if not isinstance(raw_ids, list) or not all(
+                    isinstance(sid, str) for sid in raw_ids
+                ):
+                    raise ValueError(
+                        "student_ids must be a list of student_id "
+                        "strings"
+                    )
+                student_ids = list(dict.fromkeys(
+                    sid.strip() for sid in raw_ids if sid.strip()
+                ))
+                user = _user_by_label(username)
+                if user is None:
+                    # Backups carry no user accounts/passwords, so a
+                    # profile can only re-link to an existing user.
+                    raise ValueError(
+                        f"user {username!r} does not exist in this "
+                        "installation; create the account first, then "
+                        "restore again"
+                    )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"guardian_profiles[{index}]: {exc}"
+                )
+                continue
+            known_ids = [
+                sid for sid in student_ids if sid in known["students"]
+            ]
+            for sid in student_ids:
+                if sid not in known["students"]:
+                    report["conflicts"].append(
+                        f"guardian_profiles[{index}]: student {sid!r} "
+                        "not found; profile restored without that "
+                        "student"
+                    )
+            note("guardian_profiles", username, dict(record), index)
+            if not dry_run:
+                profile, _created = GuardianProfile.objects.get_or_create(
+                    user=user
+                )
+                profile.students.set(
+                    Student.objects.filter(student_id__in=known_ids)
+                )
+        for index, record in enumerate(records("report_releases")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                class_name = _backup_str(record, "class_name")
+                class_year = _backup_str(record, "class_academic_year")
+                term = normalise_term(_backup_str(record, "term") or None)
+                session = _backup_str(record, "session")
+                if not class_name:
+                    raise ValueError("class_name is required")
+                if (class_name, class_year) not in known["classes"]:
+                    raise ValueError(
+                        f"class {class_name!r} ({class_year!r}) is not "
+                        "in the backup or the database"
+                    )
+                # Null release_at is meaningful: explicitly unreleased.
+                release_at = _parse_backup_datetime(
+                    record.get("release_at")
+                )
+                released_by = _user_by_label(
+                    _backup_str(record, "released_by_label")
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"report_releases[{index}]: {exc}"
+                )
+                continue
+            note(
+                "report_releases",
+                (class_name, class_year, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                row, _created = ReportRelease.objects.get_or_create(
+                    school_class=SchoolClass.objects.get(
+                        name=class_name, academic_year=class_year
+                    ),
+                    term=term, session=session,
+                )
+                row.release_at = release_at
+                if released_by is not None:
+                    row.released_by = released_by
+                row.save()
+        for index, record in enumerate(records("announcements")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                title = _backup_str(record, "title")
+                body = record.get("body")
+                if not title:
+                    raise ValueError("title must not be empty")
+                if not isinstance(body, str) or not body.strip():
+                    raise ValueError("body must not be empty")
+                audience = _backup_str(record, "audience") or "all"
+                if audience not in Announcement.Audience.values:
+                    raise ValueError(f"unknown audience {audience!r}")
+                class_name = _backup_str(record, "class_name")
+                class_year = _backup_str(record, "class_academic_year")
+                if audience == Announcement.Audience.CLASS:
+                    if not class_name:
+                        raise ValueError(
+                            "class_name is required for a class "
+                            "announcement"
+                        )
+                    if (class_name, class_year) not in known["classes"]:
+                        raise ValueError(
+                            f"class {class_name!r} ({class_year!r}) is "
+                            "not in the backup or the database"
+                        )
+                elif class_name:
+                    raise ValueError(
+                        "class_name may only be set for a class "
+                        "announcement"
+                    )
+                publish_at = _parse_backup_datetime(
+                    record.get("publish_at")
+                )
+                if publish_at is None:
+                    raise ValueError("publish_at is required")
+                expires_at = _parse_backup_datetime(
+                    record.get("expires_at")
+                )
+                if expires_at is not None and expires_at <= publish_at:
+                    raise ValueError(
+                        "expires_at must be after publish_at"
+                    )
+                outbox_recorded_at = _parse_backup_datetime(
+                    record.get("outbox_recorded_at")
+                )
+                created_at = _parse_backup_datetime(
+                    record.get("created_at")
+                )
+                created_by = _user_by_label(
+                    _backup_str(record, "created_by_label")
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"announcements[{index}]: {exc}"
+                )
+                continue
+            key = (
+                title, _iso_or_none(publish_at),
+                _iso_or_none(created_at),
+            )
+            created = note("announcements", key, dict(record), index)
+            if not dry_run:
+                # Restoring never writes an outbox row itself:
+                # outbox_recorded_at is restored as recorded, and an
+                # unrecorded current announcement is recorded lazily
+                # on the next portal/dashboard view, as usual.
+                lookup = {"title": title, "publish_at": publish_at}
+                if created_at is not None:
+                    lookup["created_at"] = created_at
+                row = Announcement.objects.filter(**lookup).first()
+                if row is None:
+                    row = Announcement(**lookup)
+                row.body = body
+                row.audience = audience
+                row.school_class = (
+                    SchoolClass.objects.get(
+                        name=class_name, academic_year=class_year
+                    )
+                    if audience == Announcement.Audience.CLASS
+                    else None
+                )
+                row.expires_at = expires_at
+                row.outbox_recorded_at = outbox_recorded_at
+                if created_by is not None:
+                    row.created_by = created_by
+                row.save()
+                if created and created_at is not None:
+                    Announcement.objects.filter(pk=row.pk).update(
                         created_at=created_at
                     )
         # -- school settings -------------------------------------------

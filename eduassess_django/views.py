@@ -47,7 +47,12 @@ from .models import (
 
 
 def staff_required(view_func):
-    """Require an authenticated staff user (login redirect, else 403)."""
+    """Require an authenticated staff user (login redirect, else 403).
+
+    A guardian profile (v1.4) grants no staff access: non-staff
+    guardians are refused here like any non-staff user, while a staff
+    user who also has a guardian profile keeps staff access.
+    """
 
     @wraps(view_func)
     @login_required
@@ -1694,6 +1699,12 @@ def dashboard(request):
             "Grade distribution (% of subject results)",
         ),
     }
+    # v1.4: every current announcement, whatever its audience.
+    # Imported lazily: portal imports helpers from this module.
+    from . import portal
+
+    portal.record_due_announcements()
+    context["announcements"] = portal.announcements_for_staff()
     context.update(_branding_context())
     return render(request, "eduassess_django/dashboard.html", context)
 
@@ -1917,8 +1928,9 @@ def api_revoke_guardian_link(request, link_id):
 
 def _guardian_404():
     # One generic message for every failure: unknown, expired,
-    # revoked, malformed token, or no approved report yet. Nothing
-    # here may distinguish those cases or enumerate students.
+    # revoked, malformed token, no approved report yet, or (v1.4)
+    # the term not yet released to guardians. Nothing here may
+    # distinguish those cases or enumerate students.
     return Http404("Report not found.")
 
 
@@ -1974,6 +1986,16 @@ def _guardian_report(token):
         raise _guardian_404()
     approved_text = getattr(workflow, "approved_text", "") if workflow else ""
     if workflow is None or not (approved_text or "").strip():
+        raise _guardian_404()
+    # v1.4 report-release gate: an unreleased term is the same
+    # generic 404 as every other link failure, so the signed link
+    # leaks nothing about the release schedule. (The authenticated
+    # guardian portal, where the guardian already knows the child,
+    # shows a generic not-available page instead.) Imported lazily:
+    # portal imports helpers from this module.
+    from . import portal
+
+    if not portal.is_released(student, term, session):
         raise _guardian_404()
     return row, student, term, session, result, workflow
 

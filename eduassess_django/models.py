@@ -1255,3 +1255,248 @@ class ModerationRecord(models.Model):
             f"exam {self.original_exam_score:g}->"
             f"{self.proposed_exam_score:g} ({self.status})"
         )
+
+
+# ---------------------------------------------------------------------------
+# v1.4: guardian portal profiles, report releases, announcements
+# ---------------------------------------------------------------------------
+
+class GuardianProfile(models.Model):
+    """Links one existing host user account to their children (v1.4).
+
+    Staff create the link for a user account that already exists in
+    the host project (see ``eduassess_django.portal.guardian_admin``);
+    EduAssess never creates user accounts and there is no guardian
+    self-signup. The host project provides login (``settings.LOGIN_URL``);
+    a logged-in user with a profile sees only the students assigned
+    here, in the guardian portal. A profile does not grant staff
+    access: non-staff guardians are refused by ``views.staff_required``
+    exactly like any other non-staff user, and a staff user who also
+    has a profile keeps their staff access.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="eduassess_guardian_profile",
+    )
+    students = models.ManyToManyField(
+        Student,
+        blank=True,
+        related_name="guardian_profiles",
+        help_text="Children this guardian may view in the portal.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["user__username"]
+
+    def __str__(self):
+        return f"Guardian profile for {self.user}"
+
+
+class ReportRelease(models.Model):
+    """When one class's reports for a term/session reach guardians.
+
+    Semantics (enforced by ``portal.is_released``):
+
+    * **No row** for the class/term/session: released -- exactly the
+      pre-v1.4 behaviour, so existing installations change nothing.
+    * Row with ``release_at`` in the future: not yet released;
+      guardians (portal and signed links) cannot see the report yet.
+    * Row with ``release_at`` in the past (or exactly now): released.
+    * Row with ``release_at=None``: explicitly unreleased, until staff
+      release it. Deleting the row would revert to released-by-default,
+      so unreleasing is this explicit state, never a deletion.
+
+    Staff surfaces are never gated by a release row.
+    """
+
+    school_class = models.ForeignKey(
+        SchoolClass,
+        on_delete=models.CASCADE,
+        related_name="report_releases",
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    release_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Guardians may view reports from this moment. Blank means "
+            "explicitly unreleased (no row at all means released, as "
+            "before v1.4)."
+        ),
+    )
+    released_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_report_releases",
+        help_text="Staff member who last set a release time.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["session", "term", "school_class__name"]
+        unique_together = [("school_class", "term", "session")]
+        indexes = [
+            # Release gate lookup is by class+term+session (the unique
+            # index); staff listing scans one period across classes.
+            models.Index(
+                fields=["term", "session"],
+                name="edu_release_period_idx",
+            ),
+        ]
+
+    def is_released_at(self, now=None):
+        """True when this row permits guardian access at ``now``."""
+        if self.release_at is None:
+            return False
+        moment = _as_utc_naive(now or timezone.now())
+        return _as_utc_naive(self.release_at) <= moment
+
+    def state_at(self, now=None):
+        """``released`` / ``scheduled`` / ``unreleased`` at ``now``."""
+        if self.release_at is None:
+            return "unreleased"
+        return "released" if self.is_released_at(now) else "scheduled"
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return (
+            f"Report release for {self.school_class} ({period}): "
+            f"{self.state_at()}"
+        )
+
+
+class Announcement(models.Model):
+    """A school announcement shown in the portal and on the dashboard.
+
+    Audiences: ``all`` (everyone), ``guardians`` (every guardian in
+    the portal), or ``class`` (guardians of students in
+    ``school_class``; the class is required for that audience and
+    must be blank otherwise). An announcement is *current* from
+    ``publish_at`` (inclusive) until ``expires_at`` (exclusive; blank
+    means it does not expire). Staff see every current announcement
+    on the dashboard, whatever its audience.
+
+    Publishing writes one recorded-only ``NotificationOutbox`` row
+    (channel/status ``announcement``/``recorded``) -- EduAssess sends
+    nothing. ``outbox_recorded_at`` marks that the current publication
+    has been recorded, so edits that stay published and repeated page
+    views do not record duplicates; unpublishing (moving the window
+    so it is no longer current) clears it, so a later republication
+    records a fresh row. See ``portal.record_due_announcements``.
+    """
+
+    class Audience(models.TextChoices):
+        ALL = "all", "Everyone"
+        GUARDIANS = "guardians", "All guardians"
+        CLASS = "class", "Guardians of one class"
+
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    audience = models.CharField(
+        max_length=20, choices=Audience.choices, default=Audience.ALL
+    )
+    school_class = models.ForeignKey(
+        SchoolClass,
+        null=True, blank=True, on_delete=models.CASCADE,
+        related_name="announcements",
+        help_text="Required when the audience is one class; blank otherwise.",
+    )
+    publish_at = models.DateTimeField(
+        help_text="Shown from this moment (inclusive)."
+    )
+    expires_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text="Hidden from this moment (exclusive). Blank = no expiry.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_announcements",
+    )
+    outbox_recorded_at = models.DateTimeField(
+        null=True, blank=True,
+        help_text=(
+            "When this publication was recorded in the notification "
+            "outbox (recorded only; nothing is sent)."
+        ),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-publish_at", "-id"]
+        indexes = [
+            # Current-window scans for portal/dashboard display.
+            models.Index(
+                fields=["publish_at", "expires_at"],
+                name="edu_announce_window_idx",
+            ),
+            models.Index(
+                fields=["audience", "school_class"],
+                name="edu_announce_audience_idx",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.title is not None and not self.title.strip():
+            errors["title"] = "Announcement title must not be empty."
+        if self.body is not None and not self.body.strip():
+            errors["body"] = "Announcement body must not be empty."
+        if self.audience == self.Audience.CLASS and not self.school_class_id:
+            errors["school_class"] = (
+                "Choose the class for a class announcement."
+            )
+        if self.audience != self.Audience.CLASS and self.school_class_id:
+            errors["school_class"] = (
+                "A class may only be set for a class announcement."
+            )
+        if self.publish_at is not None and self.expires_at is not None:
+            if _as_utc_naive(self.expires_at) <= _as_utc_naive(
+                self.publish_at
+            ):
+                errors["expires_at"] = (
+                    "Expiry must be after the publish time."
+                )
+        if errors:
+            raise ValidationError(errors)
+
+    def is_current_at(self, now=None):
+        """True inside the publish window at ``now``.
+
+        ``publish_at`` is inclusive, ``expires_at`` exclusive.
+        """
+        moment = _as_utc_naive(now or timezone.now())
+        if _as_utc_naive(self.publish_at) > moment:
+            return False
+        if self.expires_at is not None:
+            return _as_utc_naive(self.expires_at) > moment
+        return True
+
+    def state_at(self, now=None):
+        """``current`` / ``scheduled`` / ``expired`` at ``now``."""
+        moment = _as_utc_naive(now or timezone.now())
+        if _as_utc_naive(self.publish_at) > moment:
+            return "scheduled"
+        return "current" if self.is_current_at(now) else "expired"
+
+    @property
+    def audience_label(self):
+        """Human description of who the announcement is for."""
+        if self.audience == self.Audience.GUARDIANS:
+            return "all guardians"
+        if self.audience == self.Audience.CLASS:
+            if self.school_class_id:
+                return f"guardians of {self.school_class}"
+            return "guardians of one class"
+        return "everyone"
+
+    def __str__(self):
+        return f"Announcement {self.title!r} ({self.audience_label})"

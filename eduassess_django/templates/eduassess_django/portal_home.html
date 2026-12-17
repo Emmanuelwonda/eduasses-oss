@@ -1,0 +1,26 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}My children - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>My children</h1>
+{% if children %}
+<table>
+  <caption>Children linked to your account</caption>
+  <tr><th scope="col">Student</th><th scope="col">Class</th><th scope="col"></th></tr>
+  {% for child in children %}
+  <tr>
+    <td>{{ child.full_name }} ({{ child.student_id }})</td>
+    <td>{{ child.school_class|default:"-" }}</td>
+    <td><a href="{% url 'eduassess:portal_student' child.pk %}">View</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No children are linked to your account yet. Please contact the school office.</p>
+{% endif %}
+{% include "eduassess_django/portal_announcements.html" %}
+<form method="post" action="{% url 'eduassess:portal_logout' %}">
+  {% csrf_token %}
+  <button type="submit">Log out</button>
+</form>
+{% endblock %}

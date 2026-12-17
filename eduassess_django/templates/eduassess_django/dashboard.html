@@ -13,6 +13,8 @@
   <button type="submit">{% trans "Show" %}</button>
 </form>
 
+{% include "eduassess_django/portal_announcements.html" %}
+
 <h2>{% trans "Overview" %}</h2>
 <table>
   <caption>School overview for {% if session %}{{ session }}, {% endif %}{{ term }}</caption>

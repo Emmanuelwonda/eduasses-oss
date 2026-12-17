@@ -1,0 +1,36 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Transcript - {{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Cumulative transcript &middot; {{ student.full_name }} ({{ student.student_id }})</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back</a></p>
+{% if has_unreleased_terms %}
+<p>Terms whose reports have not been released yet are not shown.</p>
+{% endif %}
+{% for entry in entries %}
+<h2>{% if entry.session %}{{ entry.session }} &middot; {% endif %}{{ entry.term }}
+    {% if entry.class_name %}&middot; {{ entry.class_name }}{% endif %}</h2>
+{% if entry.subjects %}
+<table>
+  <caption>Subject totals and grades &middot; {{ entry.term }}</caption>
+  <tr><th scope="col">Subject</th><th scope="col">Total</th><th scope="col">Grade</th></tr>
+  {% for subject in entry.subjects %}
+    <tr><td>{{ subject.subject }}</td><td>{{ subject.total }}</td>
+        <td>{{ subject.grade }}</td></tr>
+  {% endfor %}
+</table>
+<p>Term average: {{ entry.average }}
+   {% if entry.position and layout.show_position != False %}&middot; Position: {{ entry.position }}{% endif %}</p>
+{% else %}
+<p>No scores recorded for this term.</p>
+{% endif %}
+{% endfor %}
+{% if cumulative_average is not None %}
+<p><strong>Cumulative average: {{ cumulative_average }}</strong></p>
+{% else %}
+<p>No scores recorded yet; no cumulative average.</p>
+{% endif %}
+{% if layout and layout.footer_text %}
+<footer><p>{{ layout.footer_text }}</p></footer>
+{% endif %}
+{% endblock %}

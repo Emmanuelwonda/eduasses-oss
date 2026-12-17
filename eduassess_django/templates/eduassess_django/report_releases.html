@@ -1,0 +1,83 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Report releases - EduAssess{% endblock %}
+{% block content %}
+<h1>Report releases</h1>
+<p>Control when guardians can see a class's reports for a term/session, in the guardian portal and through signed guardian links. With no release row, reports are visible as soon as a teacher approves the comment (the behaviour before this page existed). Scheduling a future time or unreleasing hides them from guardians until release; staff always see everything.</p>
+
+<h2>Set a release</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="save">
+  <p>
+    <label for="id_class_id">Class</label>
+    <select id="id_class_id" name="class_id" required>
+      <option value="">Choose a class</option>
+      {% for school_class in classes %}
+      <option value="{{ school_class.pk }}">{{ school_class }}</option>
+      {% endfor %}
+    </select>
+    <label for="id_session">Session</label>
+    <input id="id_session" type="text" name="session" value="{{ session }}" placeholder="2026/2027">
+    <label for="id_term">Term</label>
+    <input id="id_term" type="text" name="term" value="{{ term }}">
+  </p>
+  <p>
+    <label for="id_mode">Release</label>
+    <select id="id_mode" name="mode" required>
+      <option value="schedule">At a scheduled time</option>
+      <option value="release_now">Now</option>
+      <option value="unrelease">Unrelease (hide from guardians)</option>
+    </select>
+    <label for="id_release_at">Release time (for scheduling)</label>
+    <input id="id_release_at" type="datetime-local" name="release_at">
+  </p>
+  <button type="submit">Save release</button>
+</form>
+
+<h2>Release rows</h2>
+{% if releases %}
+<table>
+  <caption>Classes/terms with an explicit release row; classes without a row are released by default</caption>
+  <tr>
+    <th scope="col">Class</th><th scope="col">Session</th>
+    <th scope="col">Term</th><th scope="col">State</th>
+    <th scope="col">Release time</th><th scope="col">Set by</th>
+    <th scope="col">Actions</th>
+  </tr>
+  {% for item in releases %}
+  <tr>
+    <td>{{ item.row.school_class }}</td>
+    <td>{{ item.row.session|default:"-" }}</td>
+    <td>{{ item.row.term }}</td>
+    <td>{{ item.state }}</td>
+    <td>{{ item.row.release_at|default:"-" }}</td>
+    <td>{{ item.row.released_by|default:"-" }}</td>
+    <td>
+      <form method="post" style="display:inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="release_now">
+        <input type="hidden" name="release_id" value="{{ item.row.pk }}">
+        <button type="submit">Release now</button>
+      </form>
+      <form method="post" style="display:inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="unrelease">
+        <input type="hidden" name="release_id" value="{{ item.row.pk }}">
+        <button type="submit">Unrelease</button>
+      </form>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update">
+        <input type="hidden" name="release_id" value="{{ item.row.pk }}">
+        <label class="visually-hidden" for="id_release_at_{{ item.row.pk }}">New release time</label>
+        <input id="id_release_at_{{ item.row.pk }}" type="datetime-local" name="release_at" required>
+        <button type="submit">Reschedule</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No release rows yet: every class/term is released by default.</p>
+{% endif %}
+{% endblock %}
