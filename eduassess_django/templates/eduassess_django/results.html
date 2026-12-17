@@ -1,0 +1,54 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Results - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Results &middot; {{ term }}</h1>
+
+<form method="get">
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>
+          {{ school_class }}
+        </option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+
+<p>
+  {{ summary.students }} student(s) &middot;
+  class average {{ summary.class_average }} &middot;
+  highest {{ summary.highest_average }} &middot;
+  lowest {{ summary.lowest_average }}
+</p>
+
+<table>
+  <tr>
+    <th>Position</th><th>Student</th><th>ID</th><th>Class</th>
+    <th>Subjects</th><th>Average</th>
+  </tr>
+  {% for row in rows %}{% with result=row.result %}
+    <tr>
+      <td>{{ result.position|default:"-" }}</td>
+      <td>
+        {% if row.pk %}<a href="{% url 'eduassess:student_detail' row.pk %}?term={{ term|urlencode }}">{{ result.name }}</a>{% else %}{{ result.name }}{% endif %}
+      </td>
+      <td>{{ result.student_id }}</td>
+      <td>{{ result.class_name }}</td>
+      <td>
+        {% for subject in result.subjects %}
+          {{ subject.subject }}: {{ subject.total }} ({{ subject.grade }}){% if not forloop.last %}; {% endif %}
+        {% empty %}
+          No scores recorded
+        {% endfor %}
+      </td>
+      <td>{{ result.average }}</td>
+    </tr>
+  {% endwith %}{% empty %}
+    <tr><td colspan="6">No students yet. <a href="{% url 'eduassess:csv_import' %}">Import a CSV</a>.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

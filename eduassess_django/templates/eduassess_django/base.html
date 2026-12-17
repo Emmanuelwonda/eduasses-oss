@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}EduAssess{% endblock %}</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; line-height: 1.45; }
+    table { border-collapse: collapse; margin: 1rem 0; }
+    td, th { border: 1px solid #999; padding: .4rem .8rem; text-align: left; }
+    .messages { list-style: none; padding: 0; }
+    .messages li { border: 1px solid #999; padding: .5rem .8rem; margin: .4rem 0; }
+    .messages .error { border-color: #b00; }
+    .messages .success { border-color: #070; }
+    nav a { margin-right: 1rem; }
+    textarea { width: 100%; max-width: 40rem; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="{% url 'eduassess:results' %}">Results</a>
+    <a href="{% url 'eduassess:csv_import' %}">Import CSV</a>
+  </nav>
+  {% if messages %}
+    <ul class="messages">
+      {% for message in messages %}
+        <li class="{{ message.tags }}">{{ message }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% block content %}{% endblock %}
+</body>
+</html>

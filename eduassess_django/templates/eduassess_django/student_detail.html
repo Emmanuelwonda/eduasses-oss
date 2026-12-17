@@ -1,0 +1,84 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}{{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{{ student.full_name }} ({{ student.student_id }})</h1>
+<p>
+  {{ student.school_class|default:"No class" }} &middot; {{ term }} &middot;
+  Average: {{ result.average }}
+  {% if result.position %}&middot; Position: {{ result.position }}{% endif %}
+</p>
+<p>
+  <a href="{% url 'eduassess:report_card_html' student.pk %}?term={{ term|urlencode }}">Report card (HTML)</a>
+  &middot;
+  <a href="{% url 'eduassess:report_card_pdf' student.pk %}?term={{ term|urlencode }}">Report card (PDF)</a>
+  &middot;
+  <a href="{% url 'eduassess:results' %}?term={{ term|urlencode }}">Back to results</a>
+</p>
+
+<h2>Scores</h2>
+<table>
+  <tr><th>Subject</th><th>Total</th><th>Grade</th></tr>
+  {% for subject in result.subjects %}
+    <tr>
+      <td>{{ subject.subject }}</td>
+      <td>{{ subject.total }}</td>
+      <td>{{ subject.grade }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="3">No scores recorded for {{ term }}.</td></tr>
+  {% endfor %}
+</table>
+{% if scores %}
+  <p>Raw marks:
+    {% for score in scores %}
+      {{ score.subject.name }} CA {{ score.ca_score }}/{{ score.ca_max }},
+      exam {{ score.exam_score }}/{{ score.exam_max }}{% if not forloop.last %}; {% endif %}
+    {% endfor %}
+  </p>
+{% endif %}
+
+<h2>AI report comment</h2>
+<p>
+  A generated comment is only a suggestion. It stays pending and is
+  never printed until you approve it (as-is or after editing).
+</p>
+<form method="post" action="{% url 'eduassess:generate_comment' student.pk %}">
+  {% csrf_token %}
+  {{ generate_form.as_p }}
+  <button type="submit">Generate suggestion</button>
+</form>
+
+{% for comment in comments %}
+  <section>
+    <h3>{{ comment.get_status_display }} &middot; via {{ comment.provider }}
+      &middot; {{ comment.created_at }}</h3>
+    <p><strong>Suggestion:</strong> {{ comment.suggestion_text }}</p>
+    {% if comment.approved_text %}
+      <p><strong>Approved text:</strong> {{ comment.approved_text }}</p>
+    {% endif %}
+    {% if comment.teacher %}
+      <p>Decided by {{ comment.teacher }} at {{ comment.decided_at }}.</p>
+    {% endif %}
+    {% if comment.status == "pending" %}
+      <form method="post" action="{% url 'eduassess:approve_comment' comment.pk %}">
+        {% csrf_token %}
+        <button type="submit">Approve as suggested</button>
+      </form>
+      <form method="post" action="{% url 'eduassess:edit_comment' comment.pk %}">
+        {% csrf_token %}
+        <label>
+          Edited comment
+          <textarea name="edited_text" rows="4">{{ comment.suggestion_text }}</textarea>
+        </label>
+        <button type="submit">Edit and approve</button>
+      </form>
+      <form method="post" action="{% url 'eduassess:reject_comment' comment.pk %}">
+        {% csrf_token %}
+        <button type="submit">Reject</button>
+      </form>
+    {% endif %}
+  </section>
+{% empty %}
+  <p>No comment suggestions for {{ term }} yet.</p>
+{% endfor %}
+{% endblock %}

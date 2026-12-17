@@ -4,10 +4,13 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.1.0, unreleased). It is built
+> **Honest status:** this is a new project (v0.2.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
+> A CI workflow file is present in the repository source
+> (`.github/workflows/ci.yml`); it may not be active on GitHub yet, so
+> do not treat a missing CI badge as a passing one.
 
 ## Why
 
@@ -29,9 +32,25 @@ provider. EduAssess takes the opposite approach:
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
 
+## What's in v0.2
+
+- **Django app layer** (`eduassess_django`, optional `django` extra):
+  models, admin, and staff views for CSV import, results, the AI
+  comment approve flow, and report PDFs. See
+  [docs/django.md](docs/django.md).
+- **PDF report cards** (`eduassess.pdf_report.render_report_card_pdf`)
+  alongside the print-ready HTML renderer, with the same
+  teacher-approval gate.
+- **Expanded evaluation dataset**: the harness now runs on 20
+  synthetic cases (still synthetic data, mock provider by default).
+- **Documentation**: [quickstart](docs/quickstart.md),
+  [AI safety](docs/ai-safety.md), and [Django integration](docs/django.md).
+
+The core remains zero-dependency; Django is only needed for the app layer.
+
 ## Install
 
-Requires Python 3.10+. Zero runtime dependencies.
+Requires Python 3.10+. Zero runtime dependencies for the core.
 
 ```bash
 git clone <repository-url>
@@ -42,6 +61,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 Or install as a package: `pip install .`
+With the Django layer: `pip install ".[django]"`
 
 ## Quickstart
 
@@ -63,8 +83,10 @@ workflow.approve("Mrs Teacher")           # only now may it be printed
 print(workflow.approved_text)
 ```
 
-CSV import/export and HTML report cards are in `eduassess.csv_io` and
-`eduassess.report`. See `examples/` for a synthetic CSV.
+CSV import/export is in `eduassess.csv_io`; report cards in
+`eduassess.report` (HTML) and `eduassess.pdf_report` (PDF). See
+`examples/` for a synthetic CSV and [docs/quickstart.md](docs/quickstart.md)
+for the full tour, including the CSV format and PDF example.
 
 ## AI provider configuration
 
@@ -77,38 +99,44 @@ export EDUASSESS_AI_MODEL="..."          # model name your provider offers
 export EDUASSESS_AI_BASE_URL="https://api.openai.com/v1"   # optional
 ```
 
+What is and is not sent to a provider, the teacher gate, invented-score
+rejection, and the audit trail are documented in
+[docs/ai-safety.md](docs/ai-safety.md).
+
 ## Evaluation
 
-`python3 -m eduassess eval` runs the harness on 6 synthetic students
-(no real student data) with the mock provider. Rubric: structured-output
-validity, score accuracy, tone, no invented facts, no gendered language,
-no PII in payload, and bias invariance (same scores under a different
-name/ID/class must produce an identical payload).
-
-Latest local run (mock provider, synthetic data):
-
-```
-Cases passed: 6/6
-  bias_invariance: 6/6
-  no_gendered_language: 6/6
-  no_invented_facts: 6/6
-  no_pii_in_payload: 6/6
-  score_accuracy: 6/6
-  structured_output_valid: 6/6
-  tone: 6/6
-```
+`python3 -m eduassess eval` runs the harness on an expanded set of
+synthetic students (20 cases as of v0.2, 20/20 checks passing on the mock provider; no real student data)
+with the mock provider. Rubric: structured-output validity, score
+accuracy, tone, no invented facts, no gendered language, no PII in
+payload, and bias invariance (same scores under a different name/ID/class
+must produce an identical payload).
 
 These numbers describe the mock provider and the safety checks — they are
 not a claim about any real model's quality. Run the harness against your
-own provider before trusting it with real comments.
+own provider before trusting it with real comments, and see
+[docs/ai-safety.md](docs/ai-safety.md) for the harness's limits.
+
+## Documentation
+
+- [Quickstart](docs/quickstart.md) — install, demo/eval, CSV format,
+  Python API, PDF report cards, configuration.
+- [AI safety](docs/ai-safety.md) — teacher gate, PII redaction,
+  invented-score rejection, audit trail, eval limits, data handling.
+- [Django integration](docs/django.md) — installing `eduassess_django`,
+  URLs, admin, views, permissions, settings.
 
 ## Roadmap
 
-- [ ] Django reusable app layer (models, admin, views) over this core
-- [ ] PDF report cards
+- [x] Django reusable app layer (models, admin, views) over this core
+- [x] PDF report cards
+- [x] Expanded synthetic evaluation dataset
+- [ ] Real-provider evaluation run with published results
+- [ ] Pilot feedback from teachers/schools trying it on synthetic or
+      their own data, and fixes from that feedback
 - [ ] Verified, sourced grading presets (only with citations)
-- [ ] More evaluation cases, including real-provider runs with published results
-- [ ] Localisation of comment templates
+- [ ] PyPI release
+- [ ] Localisation (i18n) of comment templates
 
 ## Contributing
 

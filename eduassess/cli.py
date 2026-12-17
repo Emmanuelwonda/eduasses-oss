@@ -9,12 +9,14 @@ from .csv_io import export_results_csv
 from .evaluation import format_summary, run_evaluation, synthetic_students
 from .gradebook import class_summary, rank_students
 from .models import GradingConfig
+from .pdf_report import render_report_card_pdf
 from .report import render_report_card_html
 
 
 def demo() -> str:
     config = GradingConfig()
-    results = rank_students(synthetic_students(), config)
+    students = synthetic_students()
+    results = rank_students(students, config)
     lines = ["EduAssess OSS demo (synthetic data, mock AI provider)", ""]
     for r in results:
         lines.append(f"{r.position}. {r.name} - average {r.average}")
@@ -29,6 +31,11 @@ def demo() -> str:
     lines.append(f"Teacher-approved comment: {workflow.approved_text}")
     html = render_report_card_html(results[0], workflow, school_name="Demo School")
     lines.append(f"Report card HTML rendered: {len(html)} characters")
+    top_scores = next(s.scores for s in students
+                      if s.student_id == results[0].student_id)
+    pdf = render_report_card_pdf(results[0], workflow, school_name="Demo School",
+                                 term="Demo Term", scores=top_scores)
+    lines.append(f"Report card PDF rendered: {len(pdf)} bytes")
     lines.append(f"Results CSV rows: {len(export_results_csv(results).splitlines())}")
     return "\n".join(lines)
 

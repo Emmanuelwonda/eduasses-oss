@@ -1,8 +1,10 @@
 """Evaluation harness for AI report comments.
 
-Uses synthetic students only -- no real student data. Rubric per case:
-score accuracy, tone, no invented facts, and bias invariance (changing
-name/ID/class must not change the provider payload or the suggestion).
+Uses synthetic students only -- no real student data, and results are
+mock/synthetic, not a measure of real-model quality. Rubric per case:
+structured-output validity, score accuracy, tone, no invented facts, no
+gendered language, no PII in the provider payload, and bias invariance
+(changing name/ID/class must not change the provider payload).
 """
 from __future__ import annotations
 
@@ -19,23 +21,88 @@ GENDERED = {" he ", " she ", " his ", " her ", " him "}
 
 
 def synthetic_students() -> list[Student]:
-    """Clearly synthetic demo/eval data. Not real students."""
-    def s(sid, name, scores):
-        return Student(sid, name, "Demo Class",
+    """Clearly synthetic demo/eval data. Not real students.
+
+    Twenty cases spanning primary/JSS/SSS levels; sciences, languages and
+    vocational subjects; score edges (0 and 100 totals, grade-band
+    borderlines, all-equal marks, a single subject, twelve subjects, and
+    no scores recorded). With the default 40/60 CA/exam weighting and
+    40/60 raw maximums, each weighted total equals ca + exam, which keeps
+    the intended edge values exact. Mock/synthetic only -- passing these
+    cases says nothing about real-model quality on real students.
+    """
+    def s(sid, name, class_name, scores):
+        return Student(sid, name, class_name,
                        [SubjectScore(sub, ca, ex) for sub, ca, ex in scores])
     return [
-        s("SYN-001", "Synthetic Student One",
-          [("Mathematics", 34, 48), ("English", 30, 44), ("Science", 36, 50)]),
-        s("SYN-002", "Synthetic Student Two",
-          [("Mathematics", 18, 25), ("English", 24, 33), ("Science", 20, 28)]),
-        s("SYN-003", "Synthetic Student Three",
-          [("Mathematics", 38, 55), ("English", 37, 54), ("Science", 35, 52)]),
-        s("SYN-004", "Synthetic Student Four",
-          [("Mathematics", 10, 15), ("English", 14, 20), ("Science", 12, 18)]),
-        s("SYN-005", "Synthetic Student Five",
-          [("Mathematics", 28, 40), ("English", 28, 40), ("Science", 28, 40)]),
-        s("SYN-006", "Synthetic Student Six",
-          [("Mathematics", 40, 60), ("English", 39, 58), ("Science", 38, 57)]),
+        # General spread: strong, mid-low, excellent, weak.
+        s("SYN-001", "Synthetic Student One", "Primary 6",
+          [("Mathematics", 34, 48), ("English", 30, 44), ("Basic Science", 36, 50)]),
+        s("SYN-002", "Synthetic Student Two", "JSS 1",
+          [("Mathematics", 18, 25), ("English", 24, 33), ("Basic Science", 20, 28)]),
+        s("SYN-003", "Synthetic Student Three", "SSS 3",
+          [("Physics", 38, 55), ("Chemistry", 37, 54), ("Biology", 35, 52),
+           ("Further Mathematics", 36, 53)]),
+        s("SYN-004", "Synthetic Student Four", "JSS 2",
+          [("Mathematics", 10, 15), ("English", 14, 20), ("Social Studies", 12, 18)]),
+        # All-equal marks; near-perfect including a 100 total.
+        s("SYN-005", "Synthetic Student Five", "JSS 3",
+          [("Mathematics", 28, 40), ("English", 28, 40), ("Civic Education", 28, 40)]),
+        s("SYN-006", "Synthetic Student Six", "SSS 2",
+          [("Mathematics", 40, 60), ("English", 39, 58), ("Computer Studies", 38, 57)]),
+        # All-zero totals.
+        s("SYN-007", "Synthetic Student Seven", "Primary 4",
+          [("Mathematics", 0, 0), ("English", 0, 0), ("Basic Science", 0, 0)]),
+        # Single subject: high, then low.
+        s("SYN-008", "Synthetic Student Eight", "Primary 5",
+          [("Mathematics", 36, 52)]),
+        s("SYN-009", "Synthetic Student Nine", "JSS 1",
+          [("English Language", 8, 12)]),
+        # Grade-band borderlines: 70/69/60/59, then 50/49/45/44/40/39.
+        s("SYN-010", "Synthetic Student Ten", "SSS 1",
+          [("Mathematics", 30, 40), ("English", 29, 40),
+           ("Physics", 25, 35), ("Chemistry", 24, 35)]),
+        s("SYN-011", "Synthetic Student Eleven", "JSS 3",
+          [("Biology", 20, 30), ("Agricultural Science", 20, 29),
+           ("Geography", 18, 27), ("History", 18, 26),
+           ("French", 16, 24), ("Yoruba Language", 16, 23)]),
+        # Languages.
+        s("SYN-012", "Synthetic Student Twelve", "JSS 2",
+          [("French", 32, 46), ("Yoruba Language", 35, 50),
+           ("Hausa Language", 20, 30), ("Igbo Language", 28, 42),
+           ("English Language", 31, 45)]),
+        # Vocational subjects.
+        s("SYN-013", "Synthetic Student Thirteen", "SSS 2",
+          [("Food and Nutrition", 33, 47), ("Technical Drawing", 26, 38),
+           ("Woodwork", 30, 44), ("Catering Craft Practice", 34, 49)]),
+        # Mixed extremes in one student: 100, very low, mid.
+        s("SYN-014", "Synthetic Student Fourteen", "SSS 3",
+          [("Physics", 40, 60), ("Chemistry", 5, 8), ("Biology", 22, 33)]),
+        # Many subjects (twelve).
+        s("SYN-015", "Synthetic Student Fifteen", "SSS 1",
+          [("Mathematics", 32, 46), ("English Language", 30, 44),
+           ("Physics", 28, 42), ("Chemistry", 26, 40), ("Biology", 34, 48),
+           ("Further Mathematics", 24, 36), ("Geography", 29, 41),
+           ("Economics", 31, 45), ("Computer Studies", 36, 52),
+           ("Civic Education", 33, 47), ("French", 22, 34),
+           ("Agricultural Science", 27, 39)]),
+        # Younger primary level and subject names.
+        s("SYN-016", "Synthetic Student Sixteen", "Primary 3",
+          [("Numeracy", 30, 42), ("Literacy", 28, 40),
+           ("Basic Science", 26, 38), ("Creative Arts", 35, 50)]),
+        # No scores recorded yet.
+        s("SYN-017", "Synthetic Student Seventeen", "JSS 1", []),
+        # All-equal low marks.
+        s("SYN-018", "Synthetic Student Eighteen", "Primary 6",
+          [("Mathematics", 15, 22), ("English", 15, 22),
+           ("Basic Science", 15, 22), ("Social Studies", 15, 22)]),
+        # CA-strong/exam-weak against CA-weak/exam-strong.
+        s("SYN-019", "Synthetic Student Nineteen", "JSS 3",
+          [("Mathematics", 40, 10), ("English", 5, 55),
+           ("Basic Science", 38, 12), ("Computer Studies", 4, 56)]),
+        # Average exactly on the 70 borderline.
+        s("SYN-020", "Synthetic Student Twenty", "SSS 2",
+          [("Mathematics", 34, 46), ("English", 30, 40), ("Biology", 25, 35)]),
     ]
 
 
@@ -78,7 +145,8 @@ def run_evaluation(provider: Provider | None = None,
     check_names = sorted({name for c in cases for name in c["checks"]})
     summary = {
         "provider": type(provider).__name__,
-        "dataset": "synthetic (6 students, no real student data)",
+        "dataset": (f"synthetic ({len(cases)} students, no real student data; "
+                    "mock/synthetic only, not real-model quality)"),
         "cases": len(cases),
         "passed": sum(1 for c in cases if c["passed"]),
         "checks": {
