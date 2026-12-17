@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from .ai import CommentWorkflow
 from .gradebook import StudentResult
+from .domains import ReportCardExtras
 from .models import SubjectScore
 from .pdf_report import render_report_card_pdf
 
@@ -35,6 +36,7 @@ class BulkEntry:
     result: StudentResult
     workflow: CommentWorkflow | None = None
     scores: Sequence[SubjectScore] | None = None
+    extras: ReportCardExtras | None = None
 
 
 def _sanitize_filename(student_id: str) -> str:
@@ -97,6 +99,7 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
             school_name=school_name,
             term=term or getattr(entry.result, "term", ""),
             scores=entry.scores,
+            extras=entry.extras,
         )
         pdfs.append((filename, pdf))
         included.append({"student_id": entry.result.student_id,

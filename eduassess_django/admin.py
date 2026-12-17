@@ -6,7 +6,10 @@ audit log is read-only so its history cannot be rewritten casually.
 """
 from django.contrib import admin
 
-from .models import AuditLog, CommentApproval, SchoolClass, Score, Student, Subject
+from .models import (
+    Attendance, AuditLog, CommentApproval, DomainRating,
+    PromotionDecision, Remark, SchoolClass, Score, Student, Subject,
+)
 
 
 @admin.register(SchoolClass)
@@ -78,3 +81,53 @@ class AuditLogAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Attendance)
+class AttendanceAdmin(admin.ModelAdmin):
+    list_display = (
+        "student", "session", "term", "days_present", "days_absent",
+        "total_days", "percentage", "updated_at",
+    )
+    list_filter = ("session", "term", "student__school_class")
+    search_fields = ("student__student_id", "student__full_name", "session", "term")
+    autocomplete_fields = ("student", "recorded_by")
+    ordering = ("student__full_name", "session", "term")
+
+
+@admin.register(DomainRating)
+class DomainRatingAdmin(admin.ModelAdmin):
+    list_display = (
+        "student", "session", "term", "domain", "trait", "rating",
+        "rated_by", "updated_at",
+    )
+    list_filter = ("domain", "rating", "session", "term")
+    search_fields = ("student__student_id", "student__full_name", "trait")
+    autocomplete_fields = ("student", "rated_by")
+    ordering = ("student__full_name", "session", "term", "domain", "trait")
+
+
+@admin.register(Remark)
+class RemarkAdmin(admin.ModelAdmin):
+    list_display = (
+        "student", "session", "term", "role", "author_label", "updated_at",
+    )
+    list_filter = ("role", "session", "term")
+    search_fields = (
+        "student__student_id", "student__full_name", "text", "author_label",
+    )
+    autocomplete_fields = ("student", "author")
+    ordering = ("student__full_name", "session", "term", "role")
+
+
+@admin.register(PromotionDecision)
+class PromotionDecisionAdmin(admin.ModelAdmin):
+    list_display = (
+        "student", "session", "term", "decision", "average",
+        "finalized", "decided_by", "updated_at",
+    )
+    list_filter = ("decision", "finalized", "session", "term")
+    search_fields = ("student__student_id", "student__full_name")
+    autocomplete_fields = ("student", "decided_by")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("student__full_name", "session", "term")

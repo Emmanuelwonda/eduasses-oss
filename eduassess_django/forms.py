@@ -23,6 +23,11 @@ class CSVImportForm(forms.Form):
             "fallback values below)."
         ),
     )
+    dry_run = forms.BooleanField(
+        label="Dry run only (validate, import nothing)",
+        required=False,
+        help_text="Lists every row error without saving any data.",
+    )
     term = forms.CharField(label="Fallback term", max_length=50, initial=DEFAULT_TERM)
     session = forms.CharField(
         label="Fallback session", max_length=20, required=False, initial="",
@@ -82,3 +87,124 @@ class CommentDecisionForm(forms.Form):
         ).strip():
             self.add_error("edited_text", "Edited comment text must not be empty.")
         return cleaned
+
+
+class AttendanceForm(forms.Form):
+    """Recorded attendance counts for one term/session."""
+
+    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False)
+    days_present = forms.IntegerField(label="Days present", min_value=0)
+    days_absent = forms.IntegerField(label="Days absent", min_value=0)
+    total_days = forms.IntegerField(
+        label="Total school days", min_value=1,
+        help_text="Days school was open; must be at least present + absent.",
+    )
+
+    def clean_term(self):
+        return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
+
+    def clean(self):
+        cleaned = super().clean()
+        present = cleaned.get("days_present")
+        absent = cleaned.get("days_absent")
+        total = cleaned.get("total_days")
+        if None not in (present, absent, total) and present + absent > total:
+            self.add_error(
+                "total_days",
+                "Days present + absent must not exceed total school days.",
+            )
+        return cleaned
+
+
+class DomainRatingForm(forms.Form):
+    """One affective/psychomotor trait rating (1-5).
+
+    The trait must be in the school's configured list for the domain
+    (``EDUASSESS_DOMAIN_TRAITS`` setting or the core examples).
+    """
+
+    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False)
+    domain = forms.ChoiceField(choices=[
+        ("affective", "Affective"),
+        ("psychomotor", "Psychomotor"),
+    ])
+    trait = forms.CharField(label="Trait", max_length=100)
+    rating = forms.IntegerField(
+        label="Rating (1-5)", min_value=1, max_value=5,
+        help_text="Whole number from 1 (lowest) to 5 (highest).",
+    )
+
+    def clean_term(self):
+        return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
+
+    def clean(self):
+        cleaned = super().clean()
+        domain = cleaned.get("domain")
+        trait = (cleaned.get("trait") or "").strip()
+        if domain and trait:
+            configured = services.domain_config().traits_for(domain)
+            if trait not in configured:
+                self.add_error(
+                    "trait",
+                    f"{trait!r} is not a configured {domain} trait. "
+                    f"Configured traits: {', '.join(configured)}",
+                )
+            cleaned["trait"] = trait
+        return cleaned
+
+
+class RemarkForm(forms.Form):
+    """Class-teacher or principal remark, always attributed."""
+
+    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False)
+    role = forms.ChoiceField(choices=[
+        ("class_teacher", "Class teacher"),
+        ("principal", "Principal"),
+    ])
+    text = forms.CharField(label="Remark", widget=forms.Textarea(attrs={"rows": 3}))
+    author_label = forms.CharField(
+        label="Author (printed name)", max_length=200,
+        help_text="e.g. Mrs A. Bello. Remarks are never printed unattributed.",
+    )
+
+    def clean_term(self):
+        return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
+
+    def clean_text(self):
+        text = self.cleaned_data["text"].strip()
+        if not text:
+            raise forms.ValidationError("Remark text must not be empty.")
+        return text
+
+    def clean_author_label(self):
+        label = self.cleaned_data["author_label"].strip()
+        if not label:
+            raise forms.ValidationError("The remark author must be identified.")
+        return label
+
+
+class PromotionFinalizeForm(forms.Form):
+    """Finalize a promotion decision; review needs an override."""
+
+    override_decision = forms.ChoiceField(
+        label="Final decision (only needed to resolve a review)",
+        required=False,
+        choices=[
+            ("", "Use the computed decision"),
+            ("promoted", "Promoted"),
+            ("not_promoted", "Not promoted"),
+        ],
+    )
+    note = forms.CharField(label="Note (optional)", required=False)

@@ -12,6 +12,10 @@
   &middot;
   <a href="{% url 'eduassess:report_card_pdf' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Report card (PDF)</a>
   &middot;
+  <a href="{% url 'eduassess:report_data' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Report-card data (attendance, domains, remarks, promotion)</a>
+  &middot;
+  <a href="{% url 'eduassess:transcript' student.pk %}">Transcript</a>
+  &middot;
   <a href="{% url 'eduassess:results' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Back to results</a>
 </p>
 

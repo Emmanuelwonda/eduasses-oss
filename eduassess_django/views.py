@@ -26,8 +26,14 @@ from eduassess.csv_io import import_students_csv
 from eduassess.report import render_report_card_html
 
 from . import services
-from .forms import CommentDecisionForm, CSVImportForm, GenerateCommentForm
-from .models import CommentApproval, SchoolClass, Student
+from .forms import (
+    AttendanceForm, CommentDecisionForm, CSVImportForm, DomainRatingForm,
+    GenerateCommentForm, PromotionFinalizeForm, RemarkForm,
+)
+from .models import (
+    Attendance, CommentApproval, DomainRating, PromotionDecision, Remark,
+    SchoolClass, Student,
+)
 
 
 def staff_required(view_func):
@@ -143,6 +149,13 @@ def csv_import(request):
             session = form.cleaned_data.get("session", "")
             try:
                 text = services.decode_csv_upload(form.cleaned_data["csv_file"].read())
+                if form.cleaned_data.get("dry_run"):
+                    report = services.dry_run_csv(text)
+                    return render(
+                        request,
+                        "eduassess_django/import.html",
+                        {"form": form, "dry_run_report": report},
+                    )
                 core_students = import_students_csv(text)
                 counts = services.import_core_students(
                     core_students, term=term, actor=request.user, session=session
@@ -229,7 +242,7 @@ def _decide(request, approval_id, action):
         services.apply_comment_decision(
             approval, action, teacher=request.user, edited_text=edited_text
         )
-    except ValueError as exc:
+    except (ValueError, PermissionError) as exc:
         messages.error(request, str(exc))
     else:
         messages.success(request, f"Comment {approval.status}.")
@@ -267,7 +280,10 @@ def report_card_html(request, pk):
     student = get_object_or_404(Student, pk=pk)
     term, session, _class_id = _filters(request)
     result, workflow = services.report_workflow(student, term, session=session)
-    html = render_report_card_html(result, workflow, school_name=_school_name())
+    extras = services.report_extras(student, term, session)
+    html = render_report_card_html(
+        result, workflow, school_name=_school_name(), extras=extras
+    )
     return HttpResponse(html, content_type="text/html; charset=utf-8")
 
 
@@ -293,7 +309,10 @@ def report_card_pdf(request, pk):
             status=503,
             content_type="text/plain; charset=utf-8",
         )
-    pdf = _call_pdf_renderer(render_report_card_pdf, result, workflow, term, session)
+    extras = services.report_extras(student, term, session)
+    pdf = _call_pdf_renderer(
+        render_report_card_pdf, result, workflow, term, session, extras=extras
+    )
     if isinstance(pdf, str):
         pdf = pdf.encode("utf-8")
     response = HttpResponse(pdf, content_type="application/pdf")
@@ -303,7 +322,7 @@ def report_card_pdf(request, pk):
     return response
 
 
-def _call_pdf_renderer(renderer, result, workflow, term="", session=""):
+def _call_pdf_renderer(renderer, result, workflow, term="", session="", extras=None):
     """Call the core PDF renderer with the arguments it accepts."""
     params = inspect.signature(renderer).parameters
     kwargs = {}
@@ -313,6 +332,8 @@ def _call_pdf_renderer(renderer, result, workflow, term="", session=""):
         kwargs["term"] = term
     if "session" in params:
         kwargs["session"] = session
+    if "extras" in params and extras is not None:
+        kwargs["extras"] = extras
     if "workflow" in params or len(params) >= 2:
         return renderer(result, workflow, **kwargs)
     return renderer(result, **kwargs)
@@ -499,4 +520,204 @@ def api_analytics(request):
     return JsonResponse({
         "term": term, "session": session, "class_id": class_id,
         "analytics": analytics,
+    })
+
+
+# ---------------------------------------------------------------------------
+# v0.4: report-card data entry, transcript, promotion, API additions
+# ---------------------------------------------------------------------------
+
+@staff_required
+def report_data(request, pk):
+    """Enter attendance, domain ratings, remarks; compute/finalize promotion.
+
+    One page, POST actions: ``attendance``, ``domain_rating``,
+    ``remark``, ``compute_promotion``, ``finalize_promotion``. All
+    state changes are POST + CSRF; promotion finalization is
+    approver-gated when the host enables it (see services).
+    """
+    student = get_object_or_404(
+        Student.objects.select_related("school_class"), pk=pk
+    )
+    term, session, _class_id = _filters(request)
+    if request.method == "POST":
+        action = request.POST.get("action", "")
+        term = _term_from(request, "POST")
+        session = _session_from(request, "POST")
+        try:
+            if action == "attendance":
+                form = AttendanceForm(request.POST)
+                if not form.is_valid():
+                    raise ValueError(_form_error_text(form))
+                data = form.cleaned_data
+                Attendance.objects.update_or_create(
+                    student=student, term=data["term"],
+                    session=data["session"],
+                    defaults={
+                        "days_present": data["days_present"],
+                        "days_absent": data["days_absent"],
+                        "total_days": data["total_days"],
+                        "recorded_by": request.user,
+                    },
+                )
+                messages.success(request, "Attendance saved.")
+            elif action == "domain_rating":
+                form = DomainRatingForm(request.POST)
+                if not form.is_valid():
+                    raise ValueError(_form_error_text(form))
+                data = form.cleaned_data
+                DomainRating.objects.update_or_create(
+                    student=student, term=data["term"],
+                    session=data["session"], domain=data["domain"],
+                    trait=data["trait"],
+                    defaults={"rating": data["rating"],
+                              "rated_by": request.user},
+                )
+                messages.success(request, "Domain rating saved.")
+            elif action == "remark":
+                form = RemarkForm(request.POST)
+                if not form.is_valid():
+                    raise ValueError(_form_error_text(form))
+                data = form.cleaned_data
+                Remark.objects.update_or_create(
+                    student=student, term=data["term"],
+                    session=data["session"], role=data["role"],
+                    defaults={
+                        "text": data["text"],
+                        "author": request.user,
+                        "author_label": data["author_label"],
+                    },
+                )
+                messages.success(request, "Remark saved.")
+            elif action == "compute_promotion":
+                row = services.compute_promotion(
+                    student, term, session=session, actor=request.user
+                )
+                messages.success(
+                    request,
+                    f"Promotion computed: {row.decision} "
+                    f"({'finalized' if row.finalized else 'draft, not finalized'}).",
+                )
+            elif action == "finalize_promotion":
+                form = PromotionFinalizeForm(request.POST)
+                if not form.is_valid():
+                    raise ValueError(_form_error_text(form))
+                row = get_object_or_404(
+                    PromotionDecision, student=student,
+                    term=term, session=session,
+                )
+                services.finalize_promotion(
+                    row, request.user,
+                    override_decision=form.cleaned_data["override_decision"] or None,
+                    note=form.cleaned_data["note"],
+                )
+                messages.success(request, f"Promotion finalized: {row.decision}.")
+            else:
+                messages.error(request, f"Unknown action: {action!r}")
+        except (ValueError, PermissionError) as exc:
+            messages.error(request, str(exc))
+        return redirect(
+            f"{_report_data_url(student)}{_period_query(term, session)}"
+        )
+
+    initial = {"term": term, "session": session}
+    context = {
+        "student": student,
+        "term": term,
+        "session": session,
+        "extras": services.report_extras(student, term, session),
+        "attendance": Attendance.objects.filter(
+            student=student, term=term, session=session
+        ).first(),
+        "ratings": DomainRating.objects.filter(
+            student=student, term=term, session=session
+        ),
+        "remarks": Remark.objects.filter(
+            student=student, term=term, session=session
+        ),
+        "promotion": PromotionDecision.objects.filter(
+            student=student, term=term, session=session
+        ).first(),
+        "attendance_form": AttendanceForm(initial=initial),
+        "domain_form": DomainRatingForm(initial=initial),
+        "remark_form": RemarkForm(initial=initial),
+        "finalize_form": PromotionFinalizeForm(),
+        "domain_config": services.domain_config(),
+    }
+    return render(request, "eduassess_django/report_data.html", context)
+
+
+def _report_data_url(student):
+    from django.urls import reverse
+
+    return reverse("eduassess:report_data", kwargs={"pk": student.pk})
+
+
+def _form_error_text(form):
+    parts = []
+    for field, errors in form.errors.items():
+        for error in errors:
+            parts.append(f"{field}: {error}")
+    return "; ".join(parts) or "invalid form"
+
+
+@staff_required
+def transcript_page(request, pk):
+    """Cumulative transcript page across all recorded terms/sessions."""
+    student = get_object_or_404(Student, pk=pk)
+    transcript = services.transcript_for_student(student)
+    return render(
+        request,
+        "eduassess_django/transcript.html",
+        {"student": student, "transcript": transcript},
+    )
+
+
+@staff_required
+def transcript_pdf(request, pk):
+    student = get_object_or_404(Student, pk=pk)
+    from eduassess.transcript import render_transcript_pdf
+
+    pdf = render_transcript_pdf(
+        services.transcript_for_student(student), school_name=_school_name()
+    )
+    response = HttpResponse(pdf, content_type="application/pdf")
+    response["Content-Disposition"] = (
+        f'attachment; filename="transcript-{student.student_id}.pdf"'
+    )
+    return response
+
+
+@staff_required
+def transcript_csv(request, pk):
+    student = get_object_or_404(Student, pk=pk)
+    from eduassess.transcript import export_transcript_csv
+
+    text = export_transcript_csv(services.transcript_for_student(student))
+    response = HttpResponse(text, content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="transcript-{student.student_id}.csv"'
+    )
+    return response
+
+
+@api_staff_required
+def api_transcript(request, pk):
+    """GET api/transcript/<pk>/ -- cumulative transcript JSON."""
+    student = get_object_or_404(Student, pk=pk)
+    transcript = services.transcript_for_student(student)
+    return JsonResponse({"transcript": transcript.to_dict()})
+
+
+@api_staff_required
+def api_promotions(request):
+    """GET api/promotions/?term=&session=&class_id= -- decisions JSON."""
+    term, session, class_id = _filters(request)
+    return JsonResponse({
+        "term": term,
+        "session": session,
+        "class_id": class_id,
+        "promotions": services.promotion_list(
+            term, session=session, school_class_id=class_id
+        ),
     })

@@ -185,6 +185,18 @@ class CommentApproval(models.Model):
         related_name="eduassess_comment_approvals",
         help_text="Teacher who approved, edited or rejected the suggestion.",
     )
+    generated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="eduassess_generated_comments",
+        help_text=(
+            "Staff user who requested the suggestion. Used by the "
+            "optional separation-of-duties rule: the generator cannot "
+            "approve their own comment."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     decided_at = models.DateTimeField(null=True, blank=True)
@@ -238,3 +250,208 @@ class AuditLog(models.Model):
 
     def __str__(self):
         return f"{self.created_at:%Y-%m-%d %H:%M} {self.action} by {self.actor_label or self.actor or 'system'}"
+
+
+class Attendance(models.Model):
+    """Recorded attendance for one student in one term/session.
+
+    Counts are exactly what the school recorded; the percentage is
+    computed by the core (``eduassess.domains.AttendanceSummary``),
+    never stored, so it cannot drift from the counts.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="attendance_records"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    days_present = models.PositiveIntegerField()
+    days_absent = models.PositiveIntegerField()
+    total_days = models.PositiveIntegerField(
+        help_text="Days school was open; must be >= present + absent."
+    )
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_attendance_records",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["student__full_name", "session", "term"]
+        unique_together = [("student", "term", "session")]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(total_days__gt=0),
+                name="eduassess_attendance_total_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(days_present__lte=F("total_days"))
+                & Q(days_absent__lte=F("total_days")),
+                name="eduassess_attendance_within_total",
+            ),
+        ]
+        verbose_name_plural = "attendance"
+
+    def clean(self):
+        super().clean()
+        if None not in (self.days_present, self.days_absent, self.total_days):
+            if self.total_days <= 0:
+                raise ValidationError({"total_days": "Total days must be positive."})
+            if self.days_present + self.days_absent > self.total_days:
+                raise ValidationError(
+                    "Days present + absent must not exceed total school days."
+                )
+
+    @property
+    def percentage(self):
+        if not self.total_days:
+            return None
+        return round(self.days_present / self.total_days * 100.0, 2)
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return (
+            f"{self.student} attendance ({period}): "
+            f"{self.days_present}/{self.total_days} present"
+        )
+
+
+class DomainRating(models.Model):
+    """One affective/psychomotor trait rating (1-5) for a term.
+
+    Trait lists are configured by the school (core ``DomainConfig``,
+    overridable via the ``EDUASSESS_DOMAIN_TRAITS`` setting); example
+    traits in the core are labelled examples, not a national list.
+    """
+
+    class Domain(models.TextChoices):
+        AFFECTIVE = "affective", "Affective"
+        PSYCHOMOTOR = "psychomotor", "Psychomotor"
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="domain_ratings"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    domain = models.CharField(max_length=20, choices=Domain.choices)
+    trait = models.CharField(max_length=100)
+    rating = models.PositiveSmallIntegerField(
+        help_text="Whole number from 1 (lowest) to 5 (highest)."
+    )
+    rated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_domain_ratings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["student__full_name", "session", "term", "domain", "trait"]
+        unique_together = [("student", "term", "session", "domain", "trait")]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(rating__gte=1) & Q(rating__lte=5),
+                name="eduassess_domain_rating_1_to_5",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.rating is not None and not 1 <= self.rating <= 5:
+            raise ValidationError({"rating": "Rating must be from 1 to 5."})
+        if self.trait and not self.trait.strip():
+            raise ValidationError({"trait": "Trait must not be empty."})
+
+    def __str__(self):
+        return f"{self.student} {self.domain} {self.trait}: {self.rating}/5"
+
+
+class Remark(models.Model):
+    """Class-teacher or principal remark, always attributed to an author."""
+
+    class Role(models.TextChoices):
+        CLASS_TEACHER = "class_teacher", "Class teacher"
+        PRINCIPAL = "principal", "Principal"
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="remarks"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    role = models.CharField(max_length=20, choices=Role.choices)
+    text = models.TextField()
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_remarks",
+    )
+    author_label = models.CharField(
+        max_length=200,
+        help_text="Display name printed with the remark, e.g. 'Mrs A. Bello'.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["student__full_name", "session", "term", "role"]
+        unique_together = [("student", "term", "session", "role")]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.text is not None and not self.text.strip():
+            errors["text"] = "Remark text must not be empty."
+        if self.author_label is not None and not self.author_label.strip():
+            errors["author_label"] = "The remark author must be identified."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f"{self.get_role_display()} remark for {self.student} by {self.author_label}"
+
+
+class PromotionDecision(models.Model):
+    """Promotion decision for one student/term, engine- or human-made.
+
+    ``decision``/``reasons`` come from the core engine
+    (``eduassess.domains.evaluate_promotion``) under the school's
+    configured rules, or are recorded by an authorised approver when
+    finalising. ``finalized`` decisions are the ones printed; a
+    ``review`` decision must be resolved by a human approver.
+    """
+
+    class Decision(models.TextChoices):
+        PROMOTED = "promoted", "Promoted"
+        NOT_PROMOTED = "not_promoted", "Not promoted"
+        REVIEW = "review", "Review required"
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="promotion_decisions"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    decision = models.CharField(max_length=20, choices=Decision.choices)
+    reasons = models.JSONField(default=list, blank=True)
+    average = models.FloatField(null=True, blank=True)
+    failed_subjects = models.JSONField(default=list, blank=True)
+    finalized = models.BooleanField(default=False)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_promotion_decisions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    finalized_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["student__full_name", "session", "term"]
+        unique_together = [("student", "term", "session")]
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        state = "finalized" if self.finalized else "draft"
+        return f"{self.student} promotion ({period}): {self.decision} ({state})"

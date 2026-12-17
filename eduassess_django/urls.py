@@ -22,7 +22,29 @@ urlpatterns = [
     path("api/results/", views.api_results, name="api_results"),
     path("api/broadsheet/", views.api_broadsheet, name="api_broadsheet"),
     path("api/analytics/", views.api_analytics, name="api_analytics"),
+    path("api/promotions/", views.api_promotions, name="api_promotions"),
+    path("api/transcript/<int:pk>/", views.api_transcript, name="api_transcript"),
     path("students/<int:pk>/", views.student_detail, name="student_detail"),
+    path(
+        "students/<int:pk>/report-data/",
+        views.report_data,
+        name="report_data",
+    ),
+    path(
+        "students/<int:pk>/transcript/",
+        views.transcript_page,
+        name="transcript",
+    ),
+    path(
+        "students/<int:pk>/transcript.pdf",
+        views.transcript_pdf,
+        name="transcript_pdf",
+    ),
+    path(
+        "students/<int:pk>/transcript.csv",
+        views.transcript_csv,
+        name="transcript_csv",
+    ),
     path(
         "students/<int:pk>/generate-comment/",
         views.generate_comment,

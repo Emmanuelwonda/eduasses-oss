@@ -25,15 +25,32 @@ IMPORT_FIELDS = ["student_id", "name", "class_name", "subject",
                  "term", "session"]
 
 
-def import_students_csv(text: str) -> list[Student]:
+def _parse_students_csv(text: str):
+    """Parse CSV collecting every row error instead of stopping early.
+
+    Returns ``(students, errors, row_count)`` where errors are
+    ``{"line": int, "message": str}`` dicts (line 1 is the header).
+    Rows with errors are skipped; valid rows still parse, so a dry
+    run can report all problems in one pass.
+    """
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None:
-        raise ValueError("CSV has no header row")
+        return [], [{"line": 1, "message": "CSV has no header row"}], 0
     missing = {"student_id", "name", "subject", "ca_score", "exam_score"} - set(reader.fieldnames)
     if missing:
-        raise ValueError(f"CSV missing required columns: {sorted(missing)}")
+        return [], [{
+            "line": 1,
+            "message": f"CSV missing required columns: {sorted(missing)}",
+        }], 0
     students: dict[tuple[str, str, str], Student] = {}
+    errors: list[dict] = []
+    row_count = 0
     for line, row in enumerate(reader, start=2):
+        if row is None or all(
+            not (value or "").strip() for value in row.values() if value
+        ):
+            continue  # blank lines are ignored, not errors
+        row_count += 1
         try:
             score = SubjectScore(
                 subject=(row["subject"] or "").strip(),
@@ -43,7 +60,8 @@ def import_students_csv(text: str) -> list[Student]:
                 exam_max=float(row.get("exam_max") or 60),
             )
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"CSV line {line}: {exc}") from exc
+            errors.append({"line": line, "message": str(exc)})
+            continue
         sid = (row["student_id"] or "").strip()
         name = (row["name"] or "").strip()
         class_name = (row.get("class_name") or "").strip()
@@ -55,17 +73,58 @@ def import_students_csv(text: str) -> list[Student]:
             try:
                 student = Student(sid, name, class_name, term=term, session=session)
             except ValueError as exc:
-                raise ValueError(f"CSV line {line}: {exc}") from exc
+                errors.append({"line": line, "message": str(exc)})
+                continue
             students[key] = student
         elif student.name != name or student.class_name != class_name:
-            raise ValueError(
-                f"CSV line {line}: conflicting name/class for student_id "
-                f"{sid!r} (term {term!r}, session {session!r}): "
-                f"{student.name!r}/{student.class_name!r} vs "
-                f"{name!r}/{class_name!r}"
-            )
+            errors.append({
+                "line": line,
+                "message": (
+                    f"conflicting name/class for student_id {sid!r} "
+                    f"(term {term!r}, session {session!r}): "
+                    f"{student.name!r}/{student.class_name!r} vs "
+                    f"{name!r}/{class_name!r}"
+                ),
+            })
+            continue
+        if any(existing.subject == score.subject for existing in student.scores):
+            errors.append({
+                "line": line,
+                "message": (
+                    f"duplicate subject {score.subject!r} for student_id "
+                    f"{sid!r} (term {term!r}, session {session!r})"
+                ),
+            })
+            continue
         student.scores.append(score)
-    return list(students.values())
+    return list(students.values()), errors, row_count
+
+
+def validate_students_csv(text: str) -> dict:
+    """Dry-run validation: report row errors without importing anything.
+
+    Returns ``{"valid": bool, "rows": int, "students": int,
+    "scores": int, "errors": [{"line", "message"}, ...]}``. Counts
+    describe the rows that parsed cleanly; nothing is persisted --
+    this function has no side effects at all.
+    """
+    students, errors, row_count = _parse_students_csv(text)
+    return {
+        "valid": not errors,
+        "rows": row_count,
+        "students": len(students),
+        "scores": sum(len(s.scores) for s in students),
+        "errors": errors,
+    }
+
+
+def import_students_csv(text: str) -> list[Student]:
+    """Import, raising ``ValueError`` naming the first bad CSV line."""
+    students, errors, _rows = _parse_students_csv(text)
+    if errors:
+        first = errors[0]
+        raise ValueError(f"CSV line {first['line']}: {first['message']}")
+    return students
 
 
 def export_students_csv(students: list[Student]) -> str:

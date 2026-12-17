@@ -1,4 +1,4 @@
-"""Command line: python -m eduassess demo | eval | broadsheet | analytics | bulk-reports"""
+"""Command line: python -m eduassess demo | eval | broadsheet | analytics | bulk-reports | validate-csv"""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,7 @@ from pathlib import Path
 from .ai import AuditRecord, CommentWorkflow, MockProvider
 from .broadsheet import export_broadsheet_csv, subject_analytics
 from .bulk import BulkEntry, build_bulk_report_zip
-from .csv_io import export_results_csv, import_students_csv
+from .csv_io import export_results_csv, import_students_csv, validate_students_csv
 from .evaluation import format_summary, run_evaluation, synthetic_students
 from .gradebook import StudentResult, class_summary, rank_students
 from .models import GradingConfig, Student
@@ -46,6 +46,36 @@ def demo() -> str:
     analytics = subject_analytics(results, config)
     lines.append(f"Subject analytics (synthetic): {len(analytics)} subjects; "
                  f"Mathematics: {analytics.get('Mathematics')}")
+    from .domains import (
+        AttendanceSummary, DomainRating, PromotionRules, Remark,
+        ReportCardExtras, evaluate_promotion,
+    )
+    extras = ReportCardExtras(
+        attendance=AttendanceSummary(days_present=57, days_absent=3),
+        domain_ratings=(
+            DomainRating("affective", "Punctuality", 5, rated_by="Demo Teacher"),
+            DomainRating("psychomotor", "Handwriting", 4, rated_by="Demo Teacher"),
+        ),
+        remarks=(
+            Remark("class_teacher", "A focused term (synthetic).", "Demo Teacher"),
+            Remark("principal", "Keep it up (synthetic).", "Demo Principal"),
+        ),
+        promotion=evaluate_promotion(
+            results[0],
+            PromotionRules(core_subjects=("Mathematics", "English")),
+        ),
+    )
+    lines.append(
+        "Report extras (synthetic): attendance "
+        f"{extras.attendance.percentage}%, promotion "
+        f"{extras.promotion.decision} ({'; '.join(extras.promotion.reasons)})"
+    )
+    from .transcript import build_transcript
+    transcript = build_transcript(results[:1])
+    lines.append(
+        f"Transcript (synthetic): cumulative average "
+        f"{transcript.cumulative_average}"
+    )
     return "\n".join(lines)
 
 
@@ -154,6 +184,34 @@ def _bulk_reports(args: argparse.Namespace) -> int:
     return 0
 
 
+def _validate_csv(args: argparse.Namespace) -> int:
+    """Dry run: validate a students CSV and report every row error.
+
+    Nothing is imported or written; exit code is 0 when the file is
+    valid and 1 when any row error was found.
+    """
+    try:
+        text = Path(args.input).read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        print(f"error: cannot read CSV: {exc}", file=sys.stderr)
+        return 2
+    report = validate_students_csv(text)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"Rows checked: {report['rows']}")
+        print(f"Students parsed: {report['students']} "
+              f"({report['scores']} score(s))")
+        if report["valid"]:
+            print("Valid: no row errors. Nothing was imported (dry run).")
+        else:
+            print(f"Invalid: {len(report['errors'])} row error(s). "
+                  "Nothing was imported (dry run).")
+            for error in report["errors"]:
+                print(f"  line {error['line']}: {error['message']}")
+    return 0 if report["valid"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="eduassess")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -182,6 +240,14 @@ def main(argv: list[str] | None = None) -> int:
         help='JSON mapping student_id to {"approved_text": ..., '
              '"teacher": ...}; only those students get PDFs')
     bulk_parser.add_argument("--school", default="School", help="school name")
+    validate_parser = subparsers.add_parser(
+        "validate-csv",
+        help="dry-run a students CSV: list row errors, import nothing")
+    validate_parser.add_argument("--input", required=True,
+                                 help="students CSV file")
+    validate_parser.add_argument("--json", action="store_true",
+                                 help="print JSON validation report")
+
     bulk_parser.add_argument(
         "--term", default="",
         help="term label for PDFs/manifest; when the CSV carries term "
@@ -202,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
             _load_results(args.input, args.term)), indent=2, sort_keys=True))
     elif args.command == "bulk-reports":
         return _bulk_reports(args)
+    elif args.command == "validate-csv":
+        return _validate_csv(args)
     return 0
 
 

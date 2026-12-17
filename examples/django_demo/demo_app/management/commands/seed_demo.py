@@ -11,8 +11,12 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from eduassess_django import services
 from eduassess_django.models import (
+    Attendance,
     CommentApproval,
+    DomainRating,
+    Remark,
     SchoolClass,
     Score,
     Student,
@@ -137,12 +141,56 @@ class Command(BaseCommand):
             },
         )
 
+        # v0.4 report-card completeness for SYNTH-001, Term 2 (synthetic).
+        demo_student = students["SYNTH-001"]
+        Attendance.objects.update_or_create(
+            student=demo_student, term="Term 2", session=SESSION,
+            defaults={"days_present": 57, "days_absent": 3,
+                      "total_days": 60, "recorded_by": teacher},
+        )
+        for domain, trait, rating in (
+            ("affective", "Punctuality", 5),
+            ("affective", "Cooperation", 4),
+            ("psychomotor", "Handwriting", 4),
+            ("psychomotor", "Sports and games", 3),
+        ):
+            DomainRating.objects.update_or_create(
+                student=demo_student, term="Term 2", session=SESSION,
+                domain=domain, trait=trait,
+                defaults={"rating": rating, "rated_by": teacher},
+            )
+        Remark.objects.update_or_create(
+            student=demo_student, term="Term 2", session=SESSION,
+            role=Remark.Role.CLASS_TEACHER,
+            defaults={
+                "text": "Synthetic demo remark: focused and kind this term.",
+                "author": teacher,
+                "author_label": "Synthetic Demo Teacher",
+            },
+        )
+        Remark.objects.update_or_create(
+            student=demo_student, term="Term 2", session=SESSION,
+            role=Remark.Role.PRINCIPAL,
+            defaults={
+                "text": "Synthetic demo remark: keep up the good work.",
+                "author": teacher,
+                "author_label": "Synthetic Demo Principal",
+            },
+        )
+        services.ensure_role_groups()
+        promotion = services.compute_promotion(
+            demo_student, "Term 2", session=SESSION, actor=teacher
+        )
+        if not promotion.finalized:
+            services.finalize_promotion(promotion, teacher)
+
         self.stdout.write(self.style.SUCCESS(
             "Synthetic demo data seeded (safe to re-run): "
             f"1 class, {len(students)} synthetic students, "
             f"{len(subjects)} subjects, {score_count} scores across "
             f"{' + '.join(TERMS)} of session {SESSION}, "
-            "1 approved + 1 pending synthetic comment."
+            "1 approved + 1 pending synthetic comment, attendance/domains/"
+            "remarks/finalized promotion for SYNTH-001 Term 2."
         ))
         self.stdout.write(
             "Create your own staff login with: "

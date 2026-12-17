@@ -1,6 +1,6 @@
 # JSON API (Django layer)
 
-New in v0.3. Read-only JSON endpoints over the same core computations
+New in v0.3; transcript and promotions endpoints added in v0.4. Read-only JSON endpoints over the same core computations
 as the HTML pages. No Django REST Framework dependency — plain
 `JsonResponse` views in `eduassess_django`.
 
@@ -56,6 +56,24 @@ row shape. Missing subjects are absent keys, never zeros.
 Per-subject statistics keyed by subject name: `count`, `mean`,
 `median`, `minimum`, `maximum`, `pass_rate` (percent), and
 `distribution` across the configured grade bands.
+
+### `GET api/transcript/<pk>/`
+
+Cumulative transcript for one student across all recorded
+terms/sessions: `{"transcript": {"student_id", "name", "entries":
+[{"session", "term", "class_name", "subjects", "average",
+"position"}], "cumulative_average"}}`. The cumulative average is
+weighted by subjects taken per term; terms with no recorded scores
+have `"average": null` and contribute nothing.
+
+### `GET api/promotions/?term=&session=&class_id=`
+
+Stored promotion decisions for the period: student, decision
+(`promoted` / `not_promoted` / `review`), reasons, average, failed
+subjects, `finalized` flag and who finalized it. Draft (unfinalized)
+decisions are included and labelled as such; only finalized
+decisions print on report cards. See
+[report-card-domains.md](report-card-domains.md).
 
 ## Trying it
 

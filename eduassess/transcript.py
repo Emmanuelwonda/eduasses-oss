@@ -1,0 +1,219 @@
+"""Cumulative transcript across terms/sessions.
+
+A transcript collects one student's term results (from the core
+gradebook) into a single record: per-term subject totals/grades,
+term averages, and a cumulative average weighted by the number of
+subjects taken each term. Renderers produce HTML, PDF (via the
+zero-dependency PDF writer) and CSV.
+
+Only recorded scores appear. A term with no subjects is shown as
+having no recorded scores and contributes nothing to the cumulative
+average -- it is never treated as zeros.
+"""
+from __future__ import annotations
+
+import csv
+import html
+import io
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from .gradebook import StudentResult
+
+
+@dataclass(frozen=True)
+class TranscriptEntry:
+    session: str
+    term: str
+    class_name: str
+    subjects: tuple  # tuple[SubjectResult, ...]
+    average: float | None  # None when no subjects were recorded
+    position: int | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "session": self.session,
+            "term": self.term,
+            "class_name": self.class_name,
+            "subjects": [
+                {"subject": s.subject, "total": s.total, "grade": s.grade}
+                for s in self.subjects
+            ],
+            "average": self.average,
+            "position": self.position,
+        }
+
+
+@dataclass(frozen=True)
+class Transcript:
+    student_id: str
+    name: str
+    entries: tuple[TranscriptEntry, ...]
+    cumulative_average: float | None  # None when nothing recorded at all
+
+    def to_dict(self) -> dict:
+        return {
+            "student_id": self.student_id,
+            "name": self.name,
+            "entries": [e.to_dict() for e in self.entries],
+            "cumulative_average": self.cumulative_average,
+        }
+
+
+def build_transcript(results: Sequence[StudentResult]) -> Transcript:
+    """Build a transcript from one student's term results.
+
+    All results must belong to the same student. Entries are ordered
+    by (session, term) label; schools using sortable labels (for
+    example session "2026/2027", term "Term 1") get chronological
+    order. The cumulative average weights each term by its subject
+    count, so a term with more subjects counts proportionally more.
+    """
+    results = list(results)
+    if not results:
+        raise ValueError("a transcript needs at least one term result")
+    student_ids = {r.student_id for r in results}
+    if len(student_ids) != 1:
+        raise ValueError(
+            f"transcript results must be for one student, got {sorted(student_ids)}"
+        )
+    seen_periods: set[tuple[str, str]] = set()
+    for r in results:
+        period = (r.session, r.term)
+        if period in seen_periods:
+            raise ValueError(
+                f"duplicate term result for session {r.session!r} term {r.term!r}"
+            )
+        seen_periods.add(period)
+
+    ordered = sorted(results, key=lambda r: (r.session, r.term))
+    entries = tuple(
+        TranscriptEntry(
+            session=r.session,
+            term=r.term,
+            class_name=r.class_name,
+            subjects=r.subjects,
+            average=r.average if r.subjects else None,
+            position=r.position,
+        )
+        for r in ordered
+    )
+    total_marks = sum(s.total for r in ordered for s in r.subjects)
+    subject_count = sum(len(r.subjects) for r in ordered)
+    cumulative = round(total_marks / subject_count, 2) if subject_count else None
+    return Transcript(
+        student_id=ordered[0].student_id,
+        name=ordered[-1].name,
+        entries=entries,
+        cumulative_average=cumulative,
+    )
+
+
+def export_transcript_csv(transcript: Transcript) -> str:
+    """One row per term-subject, plus term/cumulative average columns."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([
+        "student_id", "name", "session", "term", "class_name",
+        "subject", "total", "grade", "term_average", "position",
+        "cumulative_average",
+    ])
+    for entry in transcript.entries:
+        if not entry.subjects:
+            writer.writerow([
+                transcript.student_id, transcript.name, entry.session,
+                entry.term, entry.class_name, "", "", "",
+                "", entry.position if entry.position is not None else "",
+                transcript.cumulative_average
+                if transcript.cumulative_average is not None else "",
+            ])
+            continue
+        for s in entry.subjects:
+            writer.writerow([
+                transcript.student_id, transcript.name, entry.session,
+                entry.term, entry.class_name, s.subject, s.total, s.grade,
+                entry.average,
+                entry.position if entry.position is not None else "",
+                transcript.cumulative_average,
+            ])
+    return out.getvalue()
+
+
+def _period_label(entry: TranscriptEntry) -> str:
+    return " ".join(p for p in (entry.session, entry.term) if p) or "Term"
+
+
+def render_transcript_html(transcript: Transcript,
+                           school_name: str = "School") -> str:
+    sections = []
+    for entry in transcript.entries:
+        if entry.subjects:
+            rows = "\n".join(
+                f"<tr><td>{html.escape(s.subject)}</td><td>{s.total}</td>"
+                f"<td>{html.escape(s.grade)}</td></tr>"
+                for s in entry.subjects
+            )
+            body = (
+                "<table><tr><th>Subject</th><th>Total</th><th>Grade</th></tr>"
+                f"{rows}</table>"
+                f"<p>Term average: {entry.average}"
+                + (f" &middot; Position: {entry.position}" if entry.position else "")
+                + "</p>"
+            )
+        else:
+            body = "<p>No scores recorded for this term.</p>"
+        sections.append(
+            f"<h2>{html.escape(_period_label(entry))}"
+            + (f" &middot; {html.escape(entry.class_name)}" if entry.class_name else "")
+            + f"</h2>{body}"
+        )
+    cumulative = (
+        f"<p><strong>Cumulative average: {transcript.cumulative_average}</strong></p>"
+        if transcript.cumulative_average is not None
+        else "<p>No scores recorded yet; no cumulative average.</p>"
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Transcript - {html.escape(transcript.name)}</title>
+<style>body{{font-family:sans-serif;margin:2rem}}table{{border-collapse:collapse}}
+td,th{{border:1px solid #999;padding:.4rem .8rem}}</style></head>
+<body><h1>{html.escape(school_name)}</h1>
+<p><strong>{html.escape(transcript.name)}</strong> ({html.escape(transcript.student_id)})</p>
+{''.join(sections)}
+{cumulative}
+</body></html>"""
+
+
+def render_transcript_pdf(transcript: Transcript,
+                          school_name: str = "School") -> bytes:
+    """PDF transcript via the zero-dependency PDF writer."""
+    from .pdf_report import render_text_pdf
+
+    lines: list[tuple[str, int, bool]] = [
+        (school_name, 18, True),
+        ("Cumulative Transcript", 13, True),
+        (f"{transcript.name} ({transcript.student_id})", 12, True),
+        ("", 11, False),
+    ]
+    for entry in transcript.entries:
+        heading = _period_label(entry)
+        if entry.class_name:
+            heading += f" - {entry.class_name}"
+        lines.append((heading, 12, True))
+        if entry.subjects:
+            for s in entry.subjects:
+                lines.append((f"{s.subject}: {s.total} ({s.grade})", 11, False))
+            summary = f"Term average: {entry.average}"
+            if entry.position:
+                summary += f"    Position: {entry.position}"
+            lines.append((summary, 11, True))
+        else:
+            lines.append(("No scores recorded for this term.", 11, False))
+        lines.append(("", 11, False))
+    if transcript.cumulative_average is not None:
+        lines.append(
+            (f"Cumulative average: {transcript.cumulative_average}", 12, True)
+        )
+    else:
+        lines.append(("No scores recorded yet; no cumulative average.", 11, False))
+    return render_text_pdf(lines)

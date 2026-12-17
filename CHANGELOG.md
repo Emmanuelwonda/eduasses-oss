@@ -5,6 +5,42 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- Report-card completeness (`eduassess.domains`): attendance summary
+  (validated present/absent/total counts, computed percentage),
+  affective/psychomotor domain ratings (school-configured trait
+  lists, 1-5 scale; example traits labelled as examples, no national
+  claims), class-teacher/principal remarks with mandatory author
+  attribution, and a promotion decision engine (school-configured
+  minimum average, maximum failed subjects, core-subject pass;
+  decision plus reasons from real numbers, `review` when data is
+  missing).
+- Report-card HTML/PDF and bulk ZIP include attendance, domains,
+  remarks and promotion when provided; absent sections are omitted.
+- Cumulative transcript across terms/sessions
+  (`eduassess.transcript`): HTML, PDF and CSV, cumulative average
+  weighted by subjects taken; empty terms contribute nothing.
+- CSV dry-run validation (`validate_students_csv`, CLI
+  `validate-csv`, Django import-page option): lists every row error
+  with line numbers and imports nothing. Duplicate subject rows are
+  now reported as errors.
+- Django migration `0003_report_domains`: `Attendance`,
+  `DomainRating`, `Remark`, `PromotionDecision` models plus
+  `CommentApproval.generated_by`; admin registrations; report-data
+  entry page; transcript page/PDF/CSV; `api/transcript/<pk>/` and
+  `api/promotions/` endpoints.
+- Role groups helper (teachers vs approvers) with optional
+  approver-only approval/finalization and separation of duties
+  (comment generator cannot approve their own comment) via
+  `EDUASSESS_REQUIRE_APPROVER_GROUP` / `EDUASSESS_SEPARATION_OF_DUTIES`
+  settings. Only finalized promotion decisions print.
+- Documentation: `docs/report-card-domains.md`.
+
+### Changed
+- Version bumped to 0.4.0.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

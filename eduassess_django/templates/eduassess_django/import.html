@@ -10,6 +10,22 @@
   fallback values below).
   Re-importing updates existing students and scores instead of duplicating them.
 </p>
+{% if dry_run_report %}
+<h2>Dry-run validation report</h2>
+<p>Rows checked: {{ dry_run_report.rows }} &middot;
+   students parsed: {{ dry_run_report.students }}
+   ({{ dry_run_report.scores }} score(s)). Nothing was imported.</p>
+{% if dry_run_report.valid %}
+<p><strong>Valid:</strong> no row errors. Untick dry run and import again to save.</p>
+{% else %}
+<p><strong>Invalid:</strong> {{ dry_run_report.errors|length }} row error(s):</p>
+<ul>
+  {% for error in dry_run_report.errors %}
+  <li>line {{ error.line }}: {{ error.message }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endif %}
 <form method="post" enctype="multipart/form-data">
   {% csrf_token %}
   {{ form.as_p }}

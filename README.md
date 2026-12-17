@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.3.0). It is built
+> **Honest status:** this is a new project (v0.4.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -31,6 +31,26 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v0.4
+
+- **Report-card completeness** — attendance summary, affective &
+  psychomotor domain ratings (school-configured traits, 1–5),
+  class-teacher and principal remarks (always attributed), and a
+  **promotion decision engine** (school-configured rules; decision
+  plus reasons from real numbers, `review` when data is missing).
+  HTML/PDF/bulk report cards include these sections when provided
+  and omit them cleanly when absent.
+- **Cumulative transcript** across terms/sessions — HTML, PDF, CSV,
+  cumulative average weighted by subjects taken.
+- **CSV dry run** — `python3 -m eduassess validate-csv --input
+  scores.csv` lists every row error with line numbers and imports
+  nothing (also an option on the Django import page).
+- **Django**: migration `0003` (attendance/domains/remarks/promotion
+  models), report-data entry page, transcript downloads,
+  `api/transcript/<pk>/` + `api/promotions/`, teacher/approver role
+  groups with optional separation of duties. See
+  [docs/report-card-domains.md](docs/report-card-domains.md).
 
 ## What's in v0.3
 
@@ -143,6 +163,9 @@ own provider before trusting it with real comments, and see
   term/session, broadsheet, subject analytics, progress, bulk ZIP.
 - [JSON API](docs/api.md) — staff-authenticated results, broadsheet,
   and analytics endpoints; demo project walkthrough.
+- [Report-card domains](docs/report-card-domains.md) — attendance,
+  affective/psychomotor ratings, remarks, promotion rules,
+  transcripts, CSV dry run, role groups.
 
 ## Roadmap
 
@@ -152,6 +175,8 @@ own provider before trusting it with real comments, and see
 - [x] Term/session, class broadsheet, subject analytics, progress
 - [x] Bulk report-card ZIP (teacher-approved comments only)
 - [x] Staff JSON API and runnable Django demo project
+- [x] Attendance, domains, remarks, promotion engine, transcripts
+- [x] CSV dry-run validation and teacher/approver role groups
 - [ ] Real-provider evaluation run with published results
 - [ ] Pilot feedback from teachers/schools trying it on synthetic or
       their own data, and fixes from that feedback

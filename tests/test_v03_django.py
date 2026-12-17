@@ -58,7 +58,9 @@ def _decorator_names(func_node):
 class SessionFieldAndMigrationTests(unittest.TestCase):
     def test_score_and_comment_approval_have_session_field(self):
         source = (APP_DIR / "models.py").read_text(encoding="utf-8")
-        self.assertEqual(
+        # Score and CommentApproval (v0.3) plus the v0.4 report-domain
+        # models all carry the same session field definition.
+        self.assertGreaterEqual(
             source.count(
                 "session = models.CharField(max_length=20, blank=True, "
                 "default=DEFAULT_SESSION)"

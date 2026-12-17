@@ -1,0 +1,97 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Report-card data - {{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Report-card data &middot; {{ student.full_name }} ({{ student.student_id }})</h1>
+<p>{% if session %}{{ session }} &middot; {% endif %}{{ term }} &middot;
+  <a href="{% url 'eduassess:student_detail' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Student</a>
+  &middot;
+  <a href="{% url 'eduassess:report_card_html' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Report card (HTML)</a>
+  &middot;
+  <a href="{% url 'eduassess:transcript' student.pk %}">Transcript</a>
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <button type="submit">Show</button>
+</form>
+
+<h2>Attendance</h2>
+{% if attendance %}
+<p>Present: {{ attendance.days_present }} &middot; Absent: {{ attendance.days_absent }}
+   &middot; Total school days: {{ attendance.total_days }}
+   &middot; Attendance: {{ attendance.percentage }}%</p>
+{% else %}
+<p>No attendance recorded for this term yet.</p>
+{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="attendance">
+  {{ attendance_form.as_p }}
+  <button type="submit">Save attendance</button>
+</form>
+
+<h2>Affective &amp; psychomotor domains</h2>
+<p>Configured traits (school-configured; examples by default) —
+  affective: {{ domain_config.affective_traits|join:", " }};
+  psychomotor: {{ domain_config.psychomotor_traits|join:", " }}.
+  Ratings are whole numbers from 1 to 5.</p>
+<table>
+  <tr><th>Domain</th><th>Trait</th><th>Rating</th></tr>
+  {% for rating in ratings %}
+    <tr><td>{{ rating.get_domain_display }}</td><td>{{ rating.trait }}</td>
+        <td>{{ rating.rating }} / 5</td></tr>
+  {% empty %}
+    <tr><td colspan="3">No domain ratings recorded yet.</td></tr>
+  {% endfor %}
+</table>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="domain_rating">
+  {{ domain_form.as_p }}
+  <button type="submit">Save rating</button>
+</form>
+
+<h2>Remarks</h2>
+{% for remark in remarks %}
+<p><strong>{{ remark.get_role_display }}:</strong> {{ remark.text }}
+   &mdash; {{ remark.author_label }}</p>
+{% empty %}
+<p>No remarks recorded yet. Remarks are always printed with their author.</p>
+{% endfor %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="remark">
+  {{ remark_form.as_p }}
+  <button type="submit">Save remark</button>
+</form>
+
+<h2>Promotion</h2>
+{% if promotion %}
+<p>Decision: <strong>{{ promotion.get_decision_display }}</strong>
+   ({% if promotion.finalized %}finalized{% else %}draft — not printed until finalized{% endif %})
+   {% if promotion.average is not None %}&middot; Average: {{ promotion.average }}{% endif %}</p>
+<ul>
+  {% for reason in promotion.reasons %}<li>{{ reason }}</li>{% endfor %}
+</ul>
+{% else %}
+<p>No promotion decision computed yet.</p>
+{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="compute_promotion">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <button type="submit">Compute promotion from scores</button>
+</form>
+{% if promotion and not promotion.finalized %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="finalize_promotion">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  {{ finalize_form.as_p }}
+  <button type="submit">Finalize promotion</button>
+</form>
+{% endif %}
+{% endblock %}

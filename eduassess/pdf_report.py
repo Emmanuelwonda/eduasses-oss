@@ -27,6 +27,7 @@ from collections.abc import Sequence
 
 from .ai import CommentWorkflow
 from .gradebook import StudentResult
+from .domains import DOMAINS, ReportCardExtras
 from .models import SubjectScore
 
 _PAGE_W, _PAGE_H = 595, 842  # A4 in points
@@ -172,6 +173,7 @@ def render_report_card_pdf(
     term: str = "",
     workflow: CommentWorkflow | None = None,
     scores: Sequence[SubjectScore] | None = None,
+    extras: ReportCardExtras | None = None,
 ) -> bytes:
     """Render one student's report card as PDF bytes.
 
@@ -180,7 +182,9 @@ def render_report_card_pdf(
     ``require_approved_text()`` if the comment is not teacher-approved,
     and ``TypeError`` if a bare string is passed instead of a workflow.
     Pass ``scores`` (the student's original ``SubjectScore`` list) to fill
-    the CA/exam columns; otherwise those cells show ``-``.
+    the CA/exam columns; otherwise those cells show ``-``. Pass
+    ``extras`` (attendance, domain ratings, remarks, promotion) to
+    include those sections; absent sections are omitted cleanly.
     """
     if comment is not None and workflow is not None:
         raise ValueError("pass the comment workflow once, not as both "
@@ -231,14 +235,72 @@ def render_report_card_pdf(
 
     if comment_text is not None:
         doc.line("Teacher's comment", size=12, bold=True, dy=18)
-        for paragraph in comment_text.splitlines() or [""]:
-            wrapped = textwrap.wrap(
-                paragraph, width=_COMMENT_WRAP,
-                break_long_words=True, break_on_hyphens=False,
-            )
-            if not wrapped:
-                doc.gap(8)
-            for wrapped_line in wrapped:
-                doc.line(wrapped_line, dy=15)
+        _wrapped_lines(doc, comment_text)
+        doc.gap(6)
 
+    if extras is not None and not extras.is_empty:
+        _extras_pdf(doc, extras)
+
+    return _assemble(doc.pages)
+
+
+def _wrapped_lines(doc: _Layout, text: str) -> None:
+    for paragraph in text.splitlines() or [""]:
+        wrapped = textwrap.wrap(
+            paragraph, width=_COMMENT_WRAP,
+            break_long_words=True, break_on_hyphens=False,
+        )
+        if not wrapped:
+            doc.gap(8)
+        for wrapped_line in wrapped:
+            doc.line(wrapped_line, dy=15)
+
+
+def _extras_pdf(doc: _Layout, extras: ReportCardExtras) -> None:
+    """Attendance/domains/remarks/promotion sections for the PDF."""
+    if extras.attendance is not None:
+        a = extras.attendance
+        doc.line("Attendance", size=12, bold=True, dy=18)
+        doc.line(
+            f"Present: {a.days_present}    Absent: {a.days_absent}    "
+            f"Total school days: {a.total_days}    "
+            f"Attendance: {_fmt(a.percentage)}%",
+            dy=18,
+        )
+    for domain in DOMAINS:
+        ratings = extras.ratings_for(domain)
+        if not ratings:
+            continue
+        doc.line(f"{domain.capitalize()} domain", size=12, bold=True, dy=18)
+        for rating in ratings:
+            doc.line(f"{rating.trait}: {rating.rating} / 5", dy=15)
+        doc.gap(6)
+    for remark in extras.remarks:
+        doc.line(remark.label, size=12, bold=True, dy=18)
+        _wrapped_lines(doc, remark.text)
+        doc.line(f"- {remark.author}", dy=18)
+    if extras.promotion is not None:
+        doc.line(extras.promotion.label, size=12, bold=True, dy=18)
+        for reason in extras.promotion.reasons:
+            _wrapped_lines(doc, f"- {reason}")
+
+
+def render_text_pdf(lines) -> bytes:
+    """Render ``(text, size, bold)`` lines as a simple PDF document.
+
+    Used by the transcript renderer; long lines are wrapped. Empty
+    text produces a blank line. Deterministic, like the report card.
+    """
+    doc = _Layout()
+    for text, size, bold in lines:
+        text = _clean(text)
+        if not text:
+            doc.gap(8)
+            continue
+        width = max(40, int(5200 / max(size, 1)))
+        for wrapped in textwrap.wrap(
+            text, width=width, break_long_words=True,
+            break_on_hyphens=False,
+        ) or [text]:
+            doc.line(wrapped, size=size, bold=bold, dy=size + 5)
     return _assemble(doc.pages)

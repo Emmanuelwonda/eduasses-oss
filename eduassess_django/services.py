@@ -411,6 +411,7 @@ def create_comment_suggestion(db_student, term: Optional[str] = None,
         suggestion_text=suggestion.comment,
         status=CommentApproval.Status.PENDING,
         provider=label,
+        generated_by=actor if getattr(actor, "pk", None) else None,
     )
     _write_audit(
         "comment_suggested",
@@ -439,6 +440,11 @@ def apply_comment_decision(approval, action: str, teacher,
         )
     if teacher is None or not getattr(teacher, "pk", None):
         raise ValueError("the deciding teacher must be identified")
+    refusal = can_decide_comment(
+        teacher, generated_by_id=getattr(approval, "generated_by_id", None)
+    )
+    if refusal:
+        raise PermissionError(refusal)
     status, approved_text = decide_comment(action, approval.suggestion_text, edited_text)
     approval.status = status
     approval.approved_text = approved_text
@@ -575,6 +581,10 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
         entries.append(BulkEntry(
             result, workflow,
             scores=raw_scores.get(db_student.pk) if db_student else None,
+            extras=(
+                report_extras(db_student, term, session)
+                if db_student else None
+            ),
         ))
     return entries
 
@@ -591,3 +601,384 @@ def build_bulk_zip(term: Optional[str] = None, session: Optional[str] = "",
     return build_bulk_report_zip(
         entries, school_name=school_name, term=normalise_term(term)
     )
+
+
+# ---------------------------------------------------------------------------
+# v0.4: report-card domains, roles, promotion, transcript, CSV dry run
+# ---------------------------------------------------------------------------
+
+TEACHER_GROUP_DEFAULT = "EduAssess Teachers"
+APPROVER_GROUP_DEFAULT = "EduAssess Approvers"
+
+
+def _setting(name, default=None):
+    try:
+        from django.conf import settings
+    except Exception:
+        return default
+    return getattr(settings, name, default)
+
+
+def teacher_group_name() -> str:
+    return _setting("EDUASSESS_TEACHER_GROUP", TEACHER_GROUP_DEFAULT)
+
+
+def approver_group_name() -> str:
+    return _setting("EDUASSESS_APPROVER_GROUP", APPROVER_GROUP_DEFAULT)
+
+
+def separation_of_duties_enabled() -> bool:
+    """Setting: generator of a comment cannot approve it themselves."""
+    return bool(_setting("EDUASSESS_SEPARATION_OF_DUTIES", False))
+
+
+def require_approver_group() -> bool:
+    """Setting: only approver-group members may approve/finalize."""
+    return bool(_setting("EDUASSESS_REQUIRE_APPROVER_GROUP", False))
+
+
+def _user_group_names(user) -> set:
+    groups = getattr(user, "groups", None)
+    if groups is None:
+        return set()
+    if hasattr(groups, "values_list"):
+        try:
+            return set(groups.values_list("name", flat=True))
+        except Exception:
+            return set()
+    names = set()
+    for group in groups:
+        names.add(group if isinstance(group, str) else getattr(group, "name", ""))
+    return names
+
+
+def is_teacher(user) -> bool:
+    """Staff, superusers, and teacher/approver group members teach."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False) or getattr(user, "is_staff", False):
+        return True
+    names = _user_group_names(user)
+    return teacher_group_name() in names or approver_group_name() in names
+
+
+def is_approver(user) -> bool:
+    """Approver-group members and superusers may approve/finalize."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    return approver_group_name() in _user_group_names(user)
+
+
+def can_decide_comment(user, generated_by_id=None,
+                       separation_enabled=None, require_approver=None) -> Optional[str]:
+    """None if ``user`` may decide a comment, else the refusal reason.
+
+    Pure helper (settings read only for the two flags when not passed):
+    staff may decide by default; with
+    ``EDUASSESS_REQUIRE_APPROVER_GROUP`` only approvers may; with
+    ``EDUASSESS_SEPARATION_OF_DUTIES`` the user who generated a
+    suggestion cannot approve/edit/reject it themselves.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return "authentication required"
+    if not is_teacher(user):
+        return "staff access required"
+    if require_approver is None:
+        require_approver = require_approver_group()
+    if require_approver and not is_approver(user):
+        return (
+            f"only members of the {approver_group_name()!r} group "
+            "may approve comments"
+        )
+    if separation_enabled is None:
+        separation_enabled = separation_of_duties_enabled()
+    if (
+        separation_enabled
+        and generated_by_id is not None
+        and getattr(user, "pk", None) == generated_by_id
+    ):
+        return (
+            "separation of duties: the staff member who generated this "
+            "comment cannot approve it; another approver must decide"
+        )
+    return None
+
+
+def can_finalize_promotion(user, require_approver=None) -> Optional[str]:
+    """None if ``user`` may finalize a promotion decision, else reason."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return "authentication required"
+    if not is_teacher(user):
+        return "staff access required"
+    if require_approver is None:
+        require_approver = require_approver_group()
+    if require_approver and not is_approver(user):
+        return (
+            f"only members of the {approver_group_name()!r} group "
+            "may finalize promotion decisions"
+        )
+    return None
+
+
+def ensure_role_groups():
+    """Create the teacher/approver auth groups if missing. Returns them."""
+    from django.contrib.auth.models import Group
+
+    teacher, _ = Group.objects.get_or_create(name=teacher_group_name())
+    approver, _ = Group.objects.get_or_create(name=approver_group_name())
+    return teacher, approver
+
+
+def domain_config():
+    """Core DomainConfig from EDUASSESS_DOMAIN_TRAITS setting or examples.
+
+    Setting shape: ``{"affective": [...], "psychomotor": [...]}``.
+    Example traits are labelled examples in the core, not a national
+    standard; schools configure their own lists here.
+    """
+    from eduassess.domains import DomainConfig
+
+    configured = _setting("EDUASSESS_DOMAIN_TRAITS", None) or {}
+    kwargs = {}
+    if configured.get("affective"):
+        kwargs["affective_traits"] = tuple(configured["affective"])
+    if configured.get("psychomotor"):
+        kwargs["psychomotor_traits"] = tuple(configured["psychomotor"])
+    return DomainConfig(**kwargs)
+
+
+def promotion_rules():
+    """Core PromotionRules from EDUASSESS_PROMOTION_RULES setting.
+
+    Setting shape: ``{"min_average": 40, "max_failed_subjects": 2,
+    "pass_mark": 40, "core_subjects": ["Mathematics", "English"],
+    "core_pass_mark": 40}``. Defaults are examples only.
+    """
+    from eduassess.domains import PromotionRules
+
+    configured = dict(_setting("EDUASSESS_PROMOTION_RULES", None) or {})
+    if "core_subjects" in configured:
+        configured["core_subjects"] = tuple(configured["core_subjects"])
+    return PromotionRules(**configured)
+
+
+def dry_run_csv(text: str) -> dict:
+    """Validate CSV text without importing: row errors, counts, valid flag."""
+    from eduassess.csv_io import validate_students_csv
+
+    return validate_students_csv(text)
+
+
+def report_extras(db_student, term: Optional[str] = None,
+                  session: Optional[str] = ""):
+    """Core ReportCardExtras from stored rows for one term/session.
+
+    Only a *finalized* promotion decision is included; drafts and
+    unresolved reviews never print. Domain ratings for traits no
+    longer in the school's configured list are omitted rather than
+    crashing the report card.
+    """
+    from eduassess.domains import (
+        AttendanceSummary, DomainRating as CoreDomainRating,
+        PromotionDecision as CorePromotionDecision, Remark as CoreRemark,
+        ReportCardExtras,
+    )
+
+    from .models import Attendance, DomainRating, PromotionDecision, Remark
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    config = domain_config()
+
+    attendance = None
+    row = Attendance.objects.filter(
+        student=db_student, term=term, session=session
+    ).first()
+    if row is not None:
+        attendance = AttendanceSummary(
+            days_present=row.days_present,
+            days_absent=row.days_absent,
+            total_days=row.total_days,
+        )
+
+    ratings = []
+    for rating in DomainRating.objects.filter(
+        student=db_student, term=term, session=session
+    ).select_related("rated_by"):
+        if rating.trait not in config.traits_for(rating.domain):
+            continue
+        ratings.append(CoreDomainRating(
+            domain=rating.domain,
+            trait=rating.trait,
+            rating=rating.rating,
+            rated_by=_actor_label(rating.rated_by),
+        ))
+
+    remarks = [
+        CoreRemark(role=r.role, text=r.text, author=r.author_label)
+        for r in Remark.objects.filter(
+            student=db_student, term=term, session=session
+        )
+    ]
+
+    promotion = None
+    decision_row = PromotionDecision.objects.filter(
+        student=db_student, term=term, session=session, finalized=True
+    ).first()
+    if decision_row is not None:
+        promotion = CorePromotionDecision(
+            decision=decision_row.decision,
+            reasons=tuple(decision_row.reasons or ()),
+            average=decision_row.average,
+            failed_subjects=tuple(decision_row.failed_subjects or ()),
+        )
+
+    return ReportCardExtras(
+        attendance=attendance,
+        domain_ratings=tuple(ratings),
+        remarks=tuple(remarks),
+        promotion=promotion,
+        domain_config=config,
+    )
+
+
+def compute_promotion(db_student, term: Optional[str] = None,
+                      session: Optional[str] = "", actor=None,
+                      config: Optional[GradingConfig] = None,
+                      rules=None):
+    """Run the core promotion engine and store the draft decision.
+
+    A finalized decision is never overwritten by recomputation; the
+    existing row is returned unchanged.
+    """
+    from eduassess.domains import evaluate_promotion
+
+    from .models import PromotionDecision
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    existing = PromotionDecision.objects.filter(
+        student=db_student, term=term, session=session
+    ).first()
+    if existing is not None and existing.finalized:
+        return existing
+    result = result_for_student(db_student, term, config, session=session)
+    decision = evaluate_promotion(result, rules or promotion_rules())
+    row, _created = PromotionDecision.objects.update_or_create(
+        student=db_student, term=term, session=session,
+        defaults={
+            "decision": decision.decision,
+            "reasons": list(decision.reasons),
+            "average": decision.average,
+            "failed_subjects": list(decision.failed_subjects),
+            "finalized": False,
+            "decided_by": None,
+            "finalized_at": None,
+        },
+    )
+    _write_audit(
+        "promotion_computed", actor=actor, student=db_student,
+        detail=f"{session} {term}: {decision.decision} - "
+               + " ".join(decision.reasons),
+    )
+    return row
+
+
+def finalize_promotion(decision_row, user, override_decision: Optional[str] = None,
+                       note: str = ""):
+    """Finalize a promotion decision (approver-gated when configured).
+
+    A ``review`` decision cannot be finalized as-is: the approver must
+    pass ``override_decision`` of ``promoted``/``not_promoted``, which
+    is recorded in the reasons with their name. Finalized decisions
+    cannot be re-finalized.
+    """
+    from django.utils import timezone
+
+    refusal = can_finalize_promotion(user)
+    if refusal:
+        raise PermissionError(refusal)
+    if decision_row.finalized:
+        raise ValueError("promotion decision is already finalized")
+    decision = override_decision or decision_row.decision
+    if decision not in ("promoted", "not_promoted"):
+        raise ValueError(
+            "a review decision needs an approver override of "
+            "'promoted' or 'not_promoted' before it can be finalized"
+        )
+    reasons = list(decision_row.reasons or [])
+    if override_decision and override_decision != decision_row.decision:
+        reasons.append(
+            f"Approver {_actor_label(user)} recorded the final decision "
+            f"as {override_decision}."
+            + (f" Note: {note.strip()}" if note.strip() else "")
+        )
+    decision_row.decision = decision
+    decision_row.reasons = reasons
+    decision_row.finalized = True
+    decision_row.decided_by = user
+    decision_row.finalized_at = timezone.now()
+    decision_row.save(update_fields=[
+        "decision", "reasons", "finalized", "decided_by",
+        "finalized_at", "updated_at",
+    ])
+    _write_audit(
+        "promotion_finalized", actor=user, student=decision_row.student,
+        detail=f"{decision_row.session} {decision_row.term}: {decision}",
+    )
+    return decision_row
+
+
+def promotion_list(term: Optional[str] = None, session: Optional[str] = "",
+                   school_class_id=None) -> list:
+    """Stored promotion decisions for a period, as JSON-ready dicts."""
+    from .models import PromotionDecision
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    rows = (
+        PromotionDecision.objects.filter(term=term, session=session)
+        .select_related("student", "student__school_class", "decided_by")
+        .order_by("student__full_name")
+    )
+    if school_class_id:
+        rows = rows.filter(student__school_class_id=school_class_id)
+    return [
+        {
+            "student_id": row.student.student_id,
+            "name": row.student.full_name,
+            "class_name": (
+                row.student.school_class.name
+                if row.student.school_class_id else ""
+            ),
+            "term": row.term,
+            "session": row.session,
+            "decision": row.decision,
+            "reasons": list(row.reasons or []),
+            "average": row.average,
+            "failed_subjects": list(row.failed_subjects or []),
+            "finalized": row.finalized,
+            "decided_by": _actor_label(row.decided_by),
+        }
+        for row in rows
+    ]
+
+
+def transcript_for_student(db_student, config: Optional[GradingConfig] = None):
+    """Core cumulative Transcript across every recorded term/session."""
+    from eduassess.transcript import build_transcript
+
+    periods = (
+        db_student.scores.values_list("session", "term")
+        .distinct()
+        .order_by("session", "term")
+    )
+    results = [
+        result_for_student(db_student, term, config, session=session)
+        for session, term in periods
+    ]
+    if not results:
+        results = [result_for_student(db_student, DEFAULT_TERM, config)]
+    return build_transcript(results)
