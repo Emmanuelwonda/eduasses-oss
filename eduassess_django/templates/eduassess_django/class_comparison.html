@@ -1,0 +1,73 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Class comparison - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Class comparison &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+<p>
+  Classes compared on the same term/session. Every figure shows its
+  denominator. Pass = student average at or above
+  {{ comparison.pass_mark }}. Attendance is from the daily register
+  (present + late over recorded student-days). Classes with fewer
+  than {{ comparison.small_cohort_threshold }} students are labelled
+  <strong>small cohort</strong> -- read their figures with care.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <button type="submit">Show</button>
+</form>
+<p>
+  <a href="{% url 'eduassess:class_comparison_csv' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Download comparison (CSV)</a>
+</p>
+
+<table>
+  <caption>Class averages, pass rates and register attendance, with denominators</caption>
+  <tr>
+    <th scope="col">Class</th>
+    <th scope="col">Students</th>
+    <th scope="col">Average (students with scores)</th>
+    <th scope="col">Pass rate (passed / with scores)</th>
+    <th scope="col">Attendance rate (attended / recorded days)</th>
+  </tr>
+  {% for row in comparison.classes %}
+    <tr>
+      <th scope="row">
+        {{ row.class_name }}
+        {% if row.small_cohort %}<br><strong>Small cohort</strong> (fewer than {{ comparison.small_cohort_threshold }} students){% endif %}
+      </th>
+      <td>{{ row.students }} ({{ row.students_with_scores }} with scores)</td>
+      <td>{% if row.average is not None %}{{ row.average }} (n={{ row.students_with_scores }}){% else %}No scores recorded{% endif %}</td>
+      <td>{% if row.pass_rate is not None %}{{ row.pass_rate }}% ({{ row.pass_count }}/{{ row.students_with_scores }}){% else %}No scores recorded{% endif %}</td>
+      <td>{% if row.attendance_rate is not None %}{{ row.attendance_rate }}% ({{ row.attendance_attended_days }}/{{ row.attendance_recorded_days }} days, {{ row.attendance_students }} student(s)){% else %}No register records{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">No classes yet.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Per-subject averages</h2>
+<p>
+  Cell shading is decoration only; each cell states the average and
+  how many students it is averaged over. A dash means no recorded
+  scores for that subject in that class.
+</p>
+<table>
+  <caption>Average subject total per class, with student denominators</caption>
+  <tr>
+    <th scope="col">Class</th>
+    {% for subject in comparison.subjects %}<th scope="col">{{ subject }}</th>{% endfor %}
+  </tr>
+  {% for row in comparison.classes %}
+    <tr>
+      <th scope="row">{{ row.class_name }}{% if row.small_cohort %} (small cohort){% endif %}</th>
+      {% for cell in row.subject_cells %}
+        <td{% if cell.heat %} style="{{ cell.heat }}"{% endif %}>
+          {% if cell.average is not None %}{{ cell.average }} (n={{ cell.students }}){% else %}- (n=0){% endif %}
+        </td>
+      {% endfor %}
+    </tr>
+  {% empty %}
+    <tr><td>No classes yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

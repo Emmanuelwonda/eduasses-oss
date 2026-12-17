@@ -9,7 +9,10 @@ Staff views are gated by ``views.staff_required`` (HTML) and
 403 JSON instead of a redirect; staff session or scoped API key).
 The only public routes are ``guardian/<token>/`` and its PDF: the
 signed token is the sole identifier and every failure is a generic
-404 (see ``views.guardian_report``). v1.2 adds ``attendance-register/``, ``subject-registration/``,
+404 (see ``views.guardian_report``). v1.3 adds ``moderation/``,
+``awards/`` (+ certificate HTML/PDF/ZIP), ``simulator/`` (preview
+only, writes nothing) and ``class-comparison/`` (+ CSV), with
+``api/moderations/`` and ``api/simulator/``. v1.2 adds ``attendance-register/``, ``subject-registration/``,
 ``promotion-batch/``, ``term-rollover/`` and
 ``api/subject-registrations/``. v1.1 added ``bulk-generate/``,
 ``verify-report/`` and their API counterparts; with
@@ -18,7 +21,7 @@ limited to assigned classes (API-key requests are unaffected).
 """
 from django.urls import path
 
-from . import promotion_batch, registers, views
+from . import insights, moderation, promotion_batch, registers, views
 
 app_name = "eduassess"
 
@@ -36,6 +39,34 @@ urlpatterns = [
     path("promotion-batch/", promotion_batch.promotion_batch_page, name="promotion_batch"),
     path("term-rollover/", promotion_batch.term_rollover_page, name="term_rollover"),
     path("verify-report/", views.verify_report, name="verify_report"),
+    path("moderation/", moderation.moderation_page, name="moderation"),
+    path("awards/", insights.awards_page, name="awards"),
+    path(
+        "awards/certificate/",
+        insights.award_certificate,
+        name="award_certificate",
+    ),
+    path(
+        "awards/certificate.pdf",
+        insights.award_certificate_pdf,
+        name="award_certificate_pdf",
+    ),
+    path(
+        "awards/certificates.zip",
+        insights.award_certificates_zip,
+        name="award_certificates_zip",
+    ),
+    path("simulator/", insights.grade_simulator_page, name="grade_simulator"),
+    path(
+        "class-comparison/",
+        insights.class_comparison_page,
+        name="class_comparison",
+    ),
+    path(
+        "class-comparison.csv",
+        insights.class_comparison_csv,
+        name="class_comparison_csv",
+    ),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
     path("results.xlsx", views.results_xlsx, name="results_xlsx"),
@@ -62,6 +93,17 @@ urlpatterns = [
         "api/subject-registrations/",
         registers.api_subject_registrations,
         name="api_subject_registrations",
+    ),
+    path("api/moderations/", moderation.api_moderations, name="api_moderations"),
+    path(
+        "api/moderations/<int:record_id>/decide/",
+        moderation.api_moderation_decide,
+        name="api_moderation_decide",
+    ),
+    path(
+        "api/simulator/",
+        insights.api_grade_simulator,
+        name="api_grade_simulator",
     ),
     path(
         "api/students/<int:pk>/generate-comment/",

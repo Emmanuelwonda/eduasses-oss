@@ -226,3 +226,15 @@ msgstr ""
 
 msgid "Term rollover"
 msgstr ""
+
+msgid "Moderation"
+msgstr ""
+
+msgid "Awards"
+msgstr ""
+
+msgid "Grade simulator"
+msgstr ""
+
+msgid "Class comparison"
+msgstr ""

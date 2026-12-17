@@ -47,6 +47,9 @@ AI comment feature defaults to a labelled mock provider — see the
 - [Register, registration, promotion & rollover](register-registration-promotion-rollover.md)
   — daily attendance register, subject registration/electives,
   promotion batch workflow, term rollover helper (v1.2.0).
+- [Awards, moderation, simulator & comparison](awards-moderation-simulator-comparison.md)
+  — merit awards and certificates, score moderation workflow,
+  grade boundary simulator, class/arm comparison (v1.3.0).
 - [Guardian access](guardian-access.md) — signed, expiring,
   revocable guardian report links, staff dashboard, API keys, and
   the recorded-only notification outbox.

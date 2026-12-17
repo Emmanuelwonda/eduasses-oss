@@ -8,7 +8,7 @@ from django.contrib import admin
 
 from .models import (
     ApiKey, Attendance, AttendanceRecord, AuditLog, CommentApproval,
-    DomainRating, GuardianAccessLink, NotificationOutbox,
+    DomainRating, GuardianAccessLink, ModerationRecord, NotificationOutbox,
     PromotionDecision, PromotionRecord, Remark, SchoolClass,
     SchoolSettings, Score, Student, StudentSubjectRegistration,
     Subject, TeacherAssignment,
@@ -276,6 +276,41 @@ class PromotionRecordAdmin(admin.ModelAdmin):
         "applied_by", "created_at",
     )
     ordering = ("-created_at", "student__full_name")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ModerationRecord)
+class ModerationRecordAdmin(admin.ModelAdmin):
+    # Score-moderation history (v1.3). Read-only: proposals and
+    # decisions go through the moderation page/API so the approver
+    # gate, separation of duties, stale-proposal checks and audit
+    # trail cannot be bypassed here.
+    list_display = (
+        "student", "subject", "session", "term", "status",
+        "original_ca_score", "proposed_ca_score",
+        "original_exam_score", "proposed_exam_score",
+        "proposer_label", "approver_label", "created_at", "decided_at",
+    )
+    list_filter = ("status", "session", "term", "subject")
+    search_fields = (
+        "student__student_id", "student__full_name", "subject__name",
+        "reason", "proposer_label", "approver_label",
+    )
+    readonly_fields = (
+        "student", "subject", "score", "term", "session",
+        "original_ca_score", "original_exam_score", "original_ca_max",
+        "original_exam_max", "proposed_ca_score", "proposed_exam_score",
+        "reason", "proposer", "proposer_label", "approver",
+        "approver_label", "status", "decision_note", "reversed_by",
+        "reversed_by_label", "created_at", "updated_at", "decided_at",
+        "reversed_at",
+    )
+    ordering = ("-created_at", "-id")
 
     def has_add_permission(self, request):
         return False

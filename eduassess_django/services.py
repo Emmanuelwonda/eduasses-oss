@@ -156,23 +156,49 @@ def summarise(results) -> dict:
     return class_summary(list(results))
 
 
-def result_to_dict(result, term: str = "", session: str = "") -> dict:
-    """JSON-serialisable dict for one core ``StudentResult``."""
-    subjects = [
-        {"subject": s.subject, "total": s.total, "grade": s.grade}
-        for s in result.subjects
-    ]
-    return {
+def result_to_dict(result, term: str = "", session: str = "",
+                   moderated_subjects=None) -> dict:
+    """JSON-serialisable dict for one core ``StudentResult``.
+
+    v1.3 moderation marker (additive, present only when it applies
+    so the frozen shape is unchanged for unmoderated results): a
+    subject whose score carries an *approved* moderation record gets
+    ``"moderated": True``, and the result gets a top-level
+    ``"moderated_subjects"`` list. ``moderated_subjects`` may be
+    passed by callers that already hold the period's marker map
+    (see :func:`moderated_subject_map`); when omitted it is looked
+    up for this student/period, and any lookup failure (no Django,
+    table absent) simply means no marker.
+    """
+    period_term = getattr(result, "term", "") or term
+    period_session = getattr(result, "session", "") or session
+    if moderated_subjects is None:
+        moderated_subjects = moderated_subject_map(
+            period_term, period_session,
+            student_ids=[result.student_id],
+        ).get(result.student_id, set())
+    moderated = set(moderated_subjects or ())
+    subjects = []
+    for s in result.subjects:
+        entry = {"subject": s.subject, "total": s.total, "grade": s.grade}
+        if s.subject in moderated:
+            entry["moderated"] = True
+        subjects.append(entry)
+    data = {
         "student_id": result.student_id,
         "name": result.name,
         "class_name": result.class_name,
-        "term": getattr(result, "term", "") or term,
-        "session": getattr(result, "session", "") or session,
+        "term": period_term,
+        "session": period_session,
         "subjects": subjects,
         "total": round(sum(s["total"] for s in subjects), 2),
         "average": result.average,
         "position": result.position,
     }
+    marked = [s["subject"] for s in subjects if s.get("moderated")]
+    if marked:
+        data["moderated_subjects"] = marked
+    return data
 
 
 def get_broadsheet(results) -> dict:
@@ -383,6 +409,64 @@ def _write_audit(action, actor=None, student=None, comment_approval=None, detail
         comment_approval=comment_approval,
         detail=detail,
     )
+
+
+def moderated_subject_map(term: Optional[str] = None,
+                          session: Optional[str] = "",
+                          student_ids=None) -> dict:
+    """``{student_id: {subject_name, ...}}`` for approved moderations.
+
+    v1.3: only ``approved`` ``ModerationRecord`` rows mark a subject
+    as moderated (proposed/rejected/reversed do not). Keyed by the
+    school's ``student_id`` string, matching core results/broadsheet
+    rows. Any failure -- no Django, settings unconfigured, table not
+    migrated yet -- returns ``{}`` so pure-helper callers and
+    pre-v1.3 installations simply show no marker.
+    """
+    try:
+        from .models import ModerationRecord
+
+        rows = ModerationRecord.objects.filter(
+            status=ModerationRecord.Status.APPROVED,
+            term=normalise_term(term),
+            session=normalise_session(session),
+        )
+        if student_ids is not None:
+            rows = rows.filter(student__student_id__in=list(student_ids))
+        markers = {}
+        for student_id, subject_name in rows.values_list(
+            "student__student_id", "subject__name"
+        ):
+            markers.setdefault(student_id, set()).add(subject_name)
+        return markers
+    except Exception:
+        return {}
+
+
+def annotate_broadsheet_moderation(sheet, term: Optional[str] = None,
+                                   session: Optional[str] = "") -> dict:
+    """Add v1.3 ``moderated_subjects`` to broadsheet rows that have any.
+
+    Additive and present-only-when-applicable, so the frozen
+    broadsheet shape is unchanged for unmoderated cohorts. Rows are
+    copied before annotation; the core's dict is never mutated.
+    """
+    markers = moderated_subject_map(term, session)
+    if not markers:
+        return sheet
+    rows = []
+    for row in sheet.get("rows", []):
+        marked = sorted(
+            markers.get(row.get("student_id"), set())
+            & set((row.get("scores") or {}).keys())
+        )
+        if marked:
+            row = dict(row)
+            row["moderated_subjects"] = marked
+        rows.append(row)
+    annotated = dict(sheet)
+    annotated["rows"] = rows
+    return annotated
 
 
 def registered_subject_ids(db_student, term: Optional[str] = None,
@@ -1061,6 +1145,44 @@ def can_finalize_promotion(user, require_approver=None) -> Optional[str]:
         return (
             f"only members of the {approver_group_name()!r} group "
             "may finalize promotion decisions"
+        )
+    return None
+
+
+def can_decide_moderation(user, proposer_id=None,
+                          separation_enabled=None,
+                          require_approver=None) -> Optional[str]:
+    """None if ``user`` may approve/reject/reverse a moderation, else why.
+
+    v1.3, mirroring :func:`can_decide_comment`: staff may decide by
+    default; with ``EDUASSESS_REQUIRE_APPROVER_GROUP`` only approvers
+    may; with ``EDUASSESS_SEPARATION_OF_DUTIES`` the staff member who
+    proposed the change cannot decide it themselves -- another
+    approver must. The same gate covers reversing an approved
+    record, so undoing a moderation is never easier than approving
+    one.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return "authentication required"
+    if not is_teacher(user):
+        return "staff access required"
+    if require_approver is None:
+        require_approver = require_approver_group()
+    if require_approver and not is_approver(user):
+        return (
+            f"only members of the {approver_group_name()!r} group "
+            "may decide score moderations"
+        )
+    if separation_enabled is None:
+        separation_enabled = separation_of_duties_enabled()
+    if (
+        separation_enabled
+        and proposer_id is not None
+        and getattr(user, "pk", None) == proposer_id
+    ):
+        return (
+            "separation of duties: the staff member who proposed this "
+            "moderation cannot decide it; another approver must decide"
         )
     return None
 
@@ -2694,6 +2816,12 @@ BACKUP_SECTIONS = (
     # records (natural keys; staff links restore as labels only).
     # Old backups without these sections still restore.
     "attendance_records", "subject_registrations", "promotion_records",
+    # v1.3 score-moderation records (natural keys; staff links
+    # restore as labels only, and restoring a record never re-applies
+    # its score change -- the scores section already carries the
+    # moderated marks). Old backups without this section still
+    # restore.
+    "moderation_records",
     "school_settings", "audit",
 )
 
@@ -2715,7 +2843,8 @@ def export_backup(include_audit: bool = True) -> dict:
 
     from .models import (
         Attendance, AttendanceRecord, AuditLog, CommentApproval,
-        DomainRating, PromotionDecision, PromotionRecord, Remark,
+        DomainRating, ModerationRecord, PromotionDecision,
+        PromotionRecord, Remark,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
@@ -2895,6 +3024,36 @@ def export_backup(include_audit: bool = True) -> dict:
                 "student", "from_class", "to_class", "applied_by"
             )
         ],
+        "moderation_records": [
+            {
+                "student_id": row.student.student_id,
+                "subject_name": row.subject.name,
+                "term": row.term,
+                "session": row.session,
+                "original_ca_score": row.original_ca_score,
+                "original_exam_score": row.original_exam_score,
+                "original_ca_max": row.original_ca_max,
+                "original_exam_max": row.original_exam_max,
+                "proposed_ca_score": row.proposed_ca_score,
+                "proposed_exam_score": row.proposed_exam_score,
+                "reason": row.reason,
+                "status": row.status,
+                "decision_note": row.decision_note,
+                "proposer_label": row.proposer_label
+                or _actor_label(row.proposer),
+                "approver_label": row.approver_label
+                or _actor_label(row.approver),
+                "reversed_by_label": row.reversed_by_label
+                or _actor_label(row.reversed_by),
+                "created_at": _iso_or_none(row.created_at),
+                "decided_at": _iso_or_none(row.decided_at),
+                "reversed_at": _iso_or_none(row.reversed_at),
+            }
+            for row in ModerationRecord.objects.select_related(
+                "student", "subject", "proposer", "approver",
+                "reversed_by",
+            ).order_by("created_at", "id")
+        ],
         "school_settings": (
             {
                 "ca_weight": settings_row.ca_weight,
@@ -3026,7 +3185,8 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
 
     from .models import (
         Attendance, AttendanceRecord, AuditLog, CommentApproval,
-        DomainRating, PromotionDecision, PromotionRecord, Remark,
+        DomainRating, ModerationRecord, PromotionDecision,
+        PromotionRecord, Remark,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
@@ -3127,6 +3287,21 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
             (sid, term, session)
             for sid, term, session in PromotionRecord.objects.values_list(
                 "student__student_id", "term", "session"
+            )
+        },
+        "moderation_records": {
+            (
+                sid, subject, term, session, original_ca, original_exam,
+                proposed_ca, proposed_exam, reason,
+                _iso_or_none(created),
+            )
+            for (sid, subject, term, session, original_ca,
+                 original_exam, proposed_ca, proposed_exam, reason,
+                 created) in ModerationRecord.objects.values_list(
+                "student__student_id", "subject__name", "term",
+                "session", "original_ca_score", "original_exam_score",
+                "proposed_ca_score", "proposed_exam_score", "reason",
+                "created_at",
             )
         },
         "audit": {
@@ -3687,6 +3862,117 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                         "to_class": _class_or_none(class_refs["to"]),
                     },
                 )
+        # -- v1.3 moderation records (absent in old backups) ----------
+        for index, record in enumerate(records("moderation_records")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                subject_name = _backup_str(record, "subject_name")
+                term = normalise_term(_backup_str(record, "term") or None)
+                session = _backup_str(record, "session")
+                reason = record.get("reason")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student {student_id!r}")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(f"unknown subject {subject_name!r}")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError("reason must not be empty")
+                status = _backup_str(record, "status") or "proposed"
+                if status not in ModerationRecord.Status.values:
+                    raise ValueError(f"unknown status {status!r}")
+                values = {}
+                for key in (
+                    "original_ca_score", "original_exam_score",
+                    "original_ca_max", "original_exam_max",
+                    "proposed_ca_score", "proposed_exam_score",
+                ):
+                    value = record.get(key)
+                    if not _is_number(value):
+                        raise ValueError(f"{key} must be a number")
+                    values[key] = float(value)
+                if (values["original_ca_max"] <= 0
+                        or values["original_exam_max"] <= 0):
+                    raise ValueError("original maximums must be positive")
+                for key, maximum in (
+                    ("original_ca_score", values["original_ca_max"]),
+                    ("proposed_ca_score", values["original_ca_max"]),
+                    ("original_exam_score", values["original_exam_max"]),
+                    ("proposed_exam_score", values["original_exam_max"]),
+                ):
+                    if not 0 <= values[key] <= maximum:
+                        raise ValueError(f"{key} is outside 0..maximum")
+                created_at = _parse_backup_datetime(
+                    record.get("created_at"))
+                decided_at = _parse_backup_datetime(
+                    record.get("decided_at"))
+                reversed_at = _parse_backup_datetime(
+                    record.get("reversed_at"))
+                defaults = {
+                    **values,
+                    "status": status,
+                    "decision_note": _backup_str(
+                        record, "decision_note"),
+                    # Staff links restore as labels only (backups
+                    # carry no user accounts), as elsewhere.
+                    "proposer_label": _backup_str(
+                        record, "proposer_label"),
+                    "approver_label": _backup_str(
+                        record, "approver_label"),
+                    "reversed_by_label": _backup_str(
+                        record, "reversed_by_label"),
+                    "decided_at": decided_at,
+                    "reversed_at": reversed_at,
+                }
+            except ValueError as exc:
+                report["errors"].append(
+                    f"moderation_records[{index}]: {exc}"
+                )
+                continue
+            key = (
+                student_id, subject_name, term, session,
+                values["original_ca_score"],
+                values["original_exam_score"],
+                values["proposed_ca_score"],
+                values["proposed_exam_score"],
+                reason, _iso_or_none(created_at),
+            )
+            created = note(
+                "moderation_records", key, dict(record), index
+            )
+            if not dry_run:
+                # Restoring the record never re-applies its score
+                # change: the scores section already carries the
+                # moderated marks, and re-applying here could undo a
+                # later correction.
+                student = Student.objects.get(student_id=student_id)
+                subject = Subject.objects.get(name=subject_name)
+                lookup = {
+                    "student": student, "subject": subject,
+                    "term": term, "session": session, "reason": reason,
+                    "original_ca_score": values["original_ca_score"],
+                    "original_exam_score":
+                        values["original_exam_score"],
+                    "proposed_ca_score": values["proposed_ca_score"],
+                    "proposed_exam_score":
+                        values["proposed_exam_score"],
+                }
+                if created_at is not None:
+                    lookup["created_at"] = created_at
+                row = ModerationRecord.objects.filter(**lookup).first()
+                if row is None:
+                    row = ModerationRecord(**lookup)
+                for field, value in defaults.items():
+                    setattr(row, field, value)
+                row.score = Score.objects.filter(
+                    student=student, subject=subject, term=term,
+                    session=session,
+                ).first()
+                row.save()
+                if created and created_at is not None:
+                    ModerationRecord.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
         # -- school settings -------------------------------------------
         settings_record = payload.get("school_settings")
         if settings_record is not None:
@@ -4413,14 +4699,24 @@ def cached_broadsheet(term=None, session="", school_class_id=None,
     if teacher_scope_applies(user):
         # Never serve/store a scoped cohort in the shared cache: the
         # cache key does not know whose assignments produced it.
-        return get_broadsheet(ranked_results(
-            term, school_class_id=school_class_id, session=session,
-            user=user,
-        ))
+        return annotate_broadsheet_moderation(
+            get_broadsheet(ranked_results(
+                term, school_class_id=school_class_id, session=session,
+                user=user,
+            )),
+            term, session,
+        )
     return _cached_period(
         "broadsheet", term, session, school_class_id,
-        lambda t, s, class_id: get_broadsheet(
-            ranked_results(t, school_class_id=class_id, session=s)
+        # v1.3: annotate inside the builder so the cached copy
+        # carries the moderated markers; approving/reversing a
+        # moderation bumps the cache version, so markers cannot go
+        # stale in the cache.
+        lambda t, s, class_id: annotate_broadsheet_moderation(
+            get_broadsheet(
+                ranked_results(t, school_class_id=class_id, session=s)
+            ),
+            t, s,
         ),
         cache=cache,
     )

@@ -1,0 +1,83 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Grade simulator - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Grade simulator &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+<p>
+  Preview how proposed grade bands and/or CA/exam weights would
+  change the distribution and pass rate for the recorded scores.
+  <strong>This page writes nothing</strong> -- no settings, scores or
+  audit rows change. To apply a previewed change, use the
+  <a href="{% url 'eduassess:school_settings' %}">school settings page</a>.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <p>
+    <label>Proposed grade bands (one <code>label,minimum,maximum</code> per line, highest first)
+      <textarea name="proposed_bands" rows="7">{{ proposed_bands_text }}</textarea>
+    </label>
+  </p>
+  <p>
+    <label>Proposed CA weight % <input type="number" step="any" min="0" max="100" name="ca_weight" value="{{ ca_weight }}" placeholder="current"></label>
+    <label>Proposed exam weight % <input type="number" step="any" min="0" max="100" name="exam_weight" value="{{ exam_weight }}" placeholder="current"></label>
+    Weights must sum to 100; leave blank to keep the current weights.
+  </p>
+  <button type="submit">Preview (writes nothing)</button>
+</form>
+
+{% if result %}
+  <h2>Preview</h2>
+  <p>
+    Denominator: {{ result.denominators.subject_scores }} recorded
+    subject score(s) from {{ result.denominators.students_with_scores }}
+    student(s) with scores. Pass = subject total at or above
+    {{ result.pass_mark }}.
+    Current weights CA {{ result.current_weights.ca_weight }}% / exam
+    {{ result.current_weights.exam_weight }}%;
+    proposed CA {{ result.proposed_weights.ca_weight }}% / exam
+    {{ result.proposed_weights.exam_weight }}%.
+    {% if not result.bands_changed and not result.weights_changed %}
+      No change proposed yet -- edit the bands or weights above to preview.
+    {% endif %}
+  </p>
+  <table>
+    <tr><th>Grade</th><th>Current</th><th>Proposed</th></tr>
+    {% for row in result.distribution_rows %}
+      <tr><td>{{ row.label }}</td><td>{{ row.current }}</td><td>{{ row.proposed }}</td></tr>
+    {% endfor %}
+  </table>
+  <table>
+    <tr><th>Measure</th><th>Current</th><th>Proposed</th></tr>
+    <tr>
+      <td>Pass count (of {{ result.denominators.subject_scores }} subject scores)</td>
+      <td>{{ result.current_pass_count }}</td><td>{{ result.proposed_pass_count }}</td>
+    </tr>
+    <tr>
+      <td>Pass rate</td>
+      <td>{{ result.current_pass_rate }}%</td>
+      <td>{{ result.proposed_pass_rate }}% ({{ result.pass_rate_delta|stringformat:"+g" }} points)</td>
+    </tr>
+    <tr>
+      <td>Mean subject total</td>
+      <td>{{ result.current_mean }}</td><td>{{ result.proposed_mean }}</td>
+    </tr>
+    <tr>
+      <td>Subject scores changing grade</td>
+      <td colspan="2">{{ result.changed_count }} of {{ result.denominators.subject_scores }}</td>
+    </tr>
+  </table>
+  <p>
+    Nothing was saved. To apply these bands/weights, enter them on
+    the <a href="{% url 'eduassess:school_settings' %}">school settings page</a>.
+  </p>
+{% endif %}
+{% endblock %}

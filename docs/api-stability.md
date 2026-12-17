@@ -417,3 +417,32 @@ stable surface from 1.2.0:
 - Additive backup sections `attendance_records`,
   `subject_registrations` and `promotion_records` (older backups
   without them still restore).
+
+## Additions in 1.3.0 (additive)
+
+1.3.0 is a minor release: everything frozen above and the
+1.1.0/1.2.0 additions are unchanged, and the following are
+**added** to the stable surface from 1.3.0:
+
+- Core modules `eduassess.awards` (`Award`, `StudentAverage`,
+  `SubjectAwardEntry`, attendance-record input type, `AWARD_KINDS`,
+  `overall_top`, `subject_best`, `most_improved`,
+  `perfect_attendance`), `eduassess.simulator`
+  (`AssessmentWeights`, `SimulationResult`,
+  `simulate_grade_boundaries`, `simulate_weights` — pure, writes
+  nothing) and `eduassess.certificates`
+  (`render_certificate_html`, `render_certificate_pdf`), all
+  exported from `eduassess.__all__`.
+- Django `ModerationRecord` model + migration `0011`; pages
+  `moderation/`, `awards/` (+ `awards/certificate/`,
+  `awards/certificate.pdf`, `awards/certificates.zip`),
+  `simulator/` and `class-comparison/`
+  (+ `class-comparison.csv`); API endpoints `api/moderations/`
+  (GET list, POST propose staff-session),
+  `api/moderations/<id>/decide/` (approve/reject/reverse) and
+  `api/simulator/` (preview only, writes nothing).
+- Additive result markers, present only when moderated:
+  `"moderated": true` per subject and `"moderated_subjects"` in
+  API results, `moderated_subjects` on broadsheet rows.
+- Additive backup section `moderation_records` (older backups
+  without it still restore; restore never re-applies marks).

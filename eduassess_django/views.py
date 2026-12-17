@@ -277,8 +277,15 @@ def results_list(request):
             student_id__in=[r.student_id for r in results]
         ).values_list("student_id", "pk")
     )
+    # v1.3: approved-moderation markers (subject names per student).
+    moderated = services.moderated_subject_map(term, session)
     rows = [
-        {"result": r, "pk": pk_by_student_id.get(r.student_id)} for r in results
+        {
+            "result": r,
+            "pk": pk_by_student_id.get(r.student_id),
+            "moderated_subjects": moderated.get(r.student_id, set()),
+        }
+        for r in results
     ]
     return render(
         request,
@@ -313,6 +320,10 @@ def student_detail(request, pk):
     comments = student.comment_approvals.filter(
         term=term, session=session
     ).select_related("teacher", "generated_by")
+    # v1.3: subjects whose score carries an approved moderation.
+    moderated_subjects = services.moderated_subject_map(
+        term, session, student_ids=[student.student_id],
+    ).get(student.student_id, set())
     return render(
         request,
         "eduassess_django/student_detail.html",
@@ -322,6 +333,7 @@ def student_detail(request, pk):
             "session": session,
             "result": result,
             "scores": scores,
+            "moderated_subjects": moderated_subjects,
             "comments": comments,
             "generate_form": GenerateCommentForm(
                 initial={"term": term, "session": session}
@@ -768,10 +780,16 @@ def broadsheet_page(request):
     for row in sheet.get("rows", []):
         scores = row.get("scores", {}) or {}
         grades = row.get("grades", {}) or {}
+        # v1.3: approved-moderation markers annotated by services.
+        moderated = set(row.get("moderated_subjects") or ())
         rows.append({
             "row": row,
             "cells": [
-                {"score": scores.get(subject), "grade": grades.get(subject, "")}
+                {
+                    "score": scores.get(subject),
+                    "grade": grades.get(subject, ""),
+                    "moderated": subject in moderated,
+                }
                 for subject in subjects
             ],
         })
@@ -1070,8 +1088,14 @@ def api_results(request):
     pagination existed, up to the core paginator's 100-per-page cap.
     """
     term, session, class_id, results = _api_results(request)
+    # v1.3: one marker-map query for the cohort (additive fields,
+    # present only on moderated subjects/results).
+    moderated = services.moderated_subject_map(term, session)
     dicts = [
-        services.result_to_dict(r, term=term, session=session)
+        services.result_to_dict(
+            r, term=term, session=session,
+            moderated_subjects=moderated.get(r.student_id, set()),
+        )
         for r in results
     ]
     query = request.GET.get("q", "") or request.GET.get("search", "")

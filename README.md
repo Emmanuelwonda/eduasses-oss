@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.2.0 builds additively on the v1.0.0
+> **Honest status:** v1.3.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,29 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.3.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Merit awards & certificates** — overall top N, subject best,
+  most improved across terms, perfect attendance from the register;
+  ties always included, criteria and denominators stated on every
+  award. Certificate HTML/PDF with branding and verification code,
+  bulk ZIP; forged awards 404 because endpoints recompute from data.
+- **Score moderation** — propose a mark change with a mandatory
+  reason, approver (a different user when separation of duties is
+  on) approves/rejects, originals preserved, reversible, fully
+  audited; moderated subjects marked `*` in results/broadsheet/API.
+- **Grade boundary simulator** — what-if bands and CA/exam weights:
+  preview distribution, pass rate and changed grades versus current.
+  Writes nothing; applying is only via the school-settings flow.
+- **Class/arm comparison** — average, pass rate, subject heat table
+  and attendance rate per class with denominators everywhere and a
+  small-cohort warning under 10 students; CSV export, teacher-scope
+  respected.
+- Details: [docs/awards-moderation-simulator-comparison.md](docs/awards-moderation-simulator-comparison.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.2.0
 

@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -43,6 +43,17 @@ from .verification import (
     normalize_verification_code, verification_code_for_result,
     verify_report_code,
 )
+# Added in 1.3.0 (additive; see docs/api-stability.md).
+from .awards import (
+    AWARD_KINDS, AttendanceRecord, Award, StudentAverage,
+    SubjectAwardEntry, most_improved, overall_top, perfect_attendance,
+    subject_best,
+)
+from .certificates import render_certificate_html, render_certificate_pdf
+from .simulator import (
+    AssessmentWeights, SimulationResult, simulate_grade_boundaries,
+    simulate_weights,
+)
 
 __all__ = [
     "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
@@ -70,4 +81,10 @@ __all__ = [
     "DEFAULT_COMMENT_TEMPLATES", "TemplateComment",
     "generate_template_comment", "verification_code_for_result",
     "normalize_verification_code", "verify_report_code",
+    # Added in 1.3.0 (additive; see docs/api-stability.md).
+    "AWARD_KINDS", "Award", "StudentAverage", "SubjectAwardEntry",
+    "AttendanceRecord", "overall_top", "subject_best", "most_improved",
+    "perfect_attendance", "AssessmentWeights", "SimulationResult",
+    "simulate_grade_boundaries", "simulate_weights",
+    "render_certificate_html", "render_certificate_pdf",
 ]

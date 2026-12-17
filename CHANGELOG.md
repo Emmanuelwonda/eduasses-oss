@@ -5,6 +5,44 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0/1.2.0 additions. Still synthetic data only,
+mock AI provider by default, no live school users or pilot, and
+no real-provider evaluation yet (issue #4). See
+docs/awards-moderation-simulator-comparison.md.
+
+### Added
+- Merit awards (core `eduassess.awards`): overall top N, subject
+  best, most improved across terms, perfect attendance from the
+  daily register — computed from real data, ties always included,
+  criteria and denominators stated per award. Certificates
+  (`eduassess.certificates`): HTML/PDF with school branding and
+  verification code, bulk ZIP with manifest; Django `awards/`
+  page per class/term, certificate endpoints recompute awards
+  and 404 anything the data does not produce.
+- Score moderation workflow: `ModerationRecord` model (migration
+  `0011`) — propose with mandatory reason, approver gate with
+  separation of duties, originals preserved, reversible, stale
+  or superseded changes refused, every transition audited.
+  Moderated subjects marked additively (`*` in
+  results/broadsheet/student pages, `moderated` flags in API).
+  Additive `moderation_records` backup section.
+- Grade boundary simulator (core `eduassess.simulator`, pure):
+  what-if bands and CA/exam weights previewing distribution,
+  pass rate, means and changed-grade count versus current;
+  Django `simulator/` page and `api/simulator/` write nothing —
+  applying is only via the existing school-settings flow.
+- Class/arm comparison analytics: `class-comparison/` page and
+  CSV — average, pass rate, per-subject heat table, register
+  attendance rate, denominators everywhere, small-cohort
+  warning under 10 students, teacher-scope respected.
+
+### Changed
+- Version 1.3.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.3.x.
+
 ## [1.2.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

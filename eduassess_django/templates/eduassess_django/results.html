@@ -47,7 +47,7 @@
       <td>{{ result.class_name }}</td>
       <td>
         {% for subject in result.subjects %}
-          {{ subject.subject }}: {{ subject.total }} ({{ subject.grade }}){% if not forloop.last %}; {% endif %}
+          {{ subject.subject }}: {{ subject.total }}{% if subject.subject in row.moderated_subjects %}*{% endif %} ({{ subject.grade }}){% if not forloop.last %}; {% endif %}
         {% empty %}
           No scores recorded
         {% endfor %}
@@ -58,4 +58,5 @@
     <tr><td colspan="6">No students yet. <a href="{% url 'eduassess:csv_import' %}">Import a CSV</a>.</td></tr>
   {% endfor %}
 </table>
+<p>* Moderated score: an approved score moderation changed the recorded marks; the original marks and reason are kept on the <a href="{% url 'eduassess:moderation' %}">moderation record</a>.</p>
 {% endblock %}

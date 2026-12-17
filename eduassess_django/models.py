@@ -1083,3 +1083,175 @@ class PromotionRecord(models.Model):
     def __str__(self):
         period = f"{self.session} {self.term}".strip()
         return f"{self.student} promotion applied ({period}): {self.decision}"
+
+
+# ---------------------------------------------------------------------------
+# v1.3: score moderation
+# ---------------------------------------------------------------------------
+
+class ModerationRecord(models.Model):
+    """One proposed change to a recorded score, with its decision.
+
+    The workflow (``eduassess_django.moderation``) is: a staff member
+    proposes new CA/exam marks for an existing ``Score`` with a
+    mandatory reason; an approver approves or rejects; approving
+    writes the proposed marks onto the ``Score`` row, and an approved
+    record can later be reversed, which restores the original marks.
+    The original marks (and their maximums, copied from the score at
+    proposal time) live on this record forever, so the pre-moderation
+    values are never lost even though results/broadsheets read the
+    moderated ``Score``. Only ``approved`` records mark a subject as
+    moderated in results/broadsheet output; ``reversed`` records no
+    longer do. Staff links are nullable with label copies alongside,
+    matching the backup/restore convention (backups carry labels, not
+    user accounts).
+    """
+
+    class Status(models.TextChoices):
+        PROPOSED = "proposed", "Proposed"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        REVERSED = "reversed", "Reversed"
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="moderation_records"
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="moderation_records"
+    )
+    score = models.ForeignKey(
+        Score, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="moderation_records",
+        help_text="The score row this proposal targets, when it still exists.",
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    original_ca_score = models.FloatField()
+    original_exam_score = models.FloatField()
+    original_ca_max = models.FloatField(default=40.0)
+    original_exam_max = models.FloatField(default=60.0)
+    proposed_ca_score = models.FloatField()
+    proposed_exam_score = models.FloatField()
+    reason = models.TextField(
+        help_text="Why the recorded marks should change. Mandatory."
+    )
+    proposer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_moderation_proposals",
+    )
+    proposer_label = models.CharField(max_length=200, blank=True, default="")
+    approver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_moderation_decisions",
+        help_text="Staff member who approved or rejected the proposal.",
+    )
+    approver_label = models.CharField(max_length=200, blank=True, default="")
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PROPOSED
+    )
+    decision_note = models.TextField(blank=True, default="")
+    reversed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_moderation_reversals",
+    )
+    reversed_by_label = models.CharField(max_length=200, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            # Moderation queue per period/status.
+            models.Index(
+                fields=["status", "term", "session"],
+                name="edu_mod_status_period_idx",
+            ),
+            # Moderated-marker lookup for one student/period.
+            models.Index(
+                fields=["student", "term", "session", "status"],
+                name="edu_mod_student_period_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(original_ca_max__gt=0)
+                & Q(original_exam_max__gt=0),
+                name="eduassess_moderation_maximums_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(original_ca_score__gte=0)
+                & Q(original_ca_score__lte=F("original_ca_max"))
+                & Q(original_exam_score__gte=0)
+                & Q(original_exam_score__lte=F("original_exam_max")),
+                name="eduassess_moderation_original_within_max",
+            ),
+            models.CheckConstraint(
+                condition=Q(proposed_ca_score__gte=0)
+                & Q(proposed_ca_score__lte=F("original_ca_max"))
+                & Q(proposed_exam_score__gte=0)
+                & Q(proposed_exam_score__lte=F("original_exam_max")),
+                name="eduassess_moderation_proposed_within_max",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.reason is not None and not self.reason.strip():
+            errors["reason"] = "A moderation reason is mandatory."
+        for field, maximum in (
+            ("original_ca_score", self.original_ca_max),
+            ("proposed_ca_score", self.original_ca_max),
+            ("original_exam_score", self.original_exam_max),
+            ("proposed_exam_score", self.original_exam_max),
+        ):
+            value = getattr(self, field)
+            if value is not None and maximum is not None:
+                if not 0 <= value <= maximum:
+                    errors[field] = (
+                        f"{field.replace('_', ' ')} must be between 0 "
+                        f"and {maximum:g}."
+                    )
+        if (
+            self.proposed_ca_score is not None
+            and self.original_ca_score is not None
+            and self.proposed_exam_score is not None
+            and self.original_exam_score is not None
+            and self.proposed_ca_score == self.original_ca_score
+            and self.proposed_exam_score == self.original_exam_score
+        ):
+            errors["proposed_ca_score"] = (
+                "The proposed marks are identical to the original "
+                "marks; there is nothing to moderate."
+            )
+        if errors:
+            raise ValidationError(errors)
+
+    @property
+    def ca_delta(self):
+        """Proposed minus original CA mark."""
+        return round(self.proposed_ca_score - self.original_ca_score, 2)
+
+    @property
+    def exam_delta(self):
+        """Proposed minus original exam mark."""
+        return round(self.proposed_exam_score - self.original_exam_score, 2)
+
+    @property
+    def is_applied(self):
+        """True while this record's proposed marks are on the score."""
+        return self.status == self.Status.APPROVED
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return (
+            f"Moderation for {self.student} {self.subject} ({period}): "
+            f"CA {self.original_ca_score:g}->{self.proposed_ca_score:g}, "
+            f"exam {self.original_exam_score:g}->"
+            f"{self.proposed_exam_score:g} ({self.status})"
+        )

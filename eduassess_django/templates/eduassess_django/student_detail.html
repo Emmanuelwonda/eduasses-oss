@@ -27,17 +27,18 @@
   {% for subject in result.subjects %}
     <tr>
       <td>{{ subject.subject }}</td>
-      <td>{{ subject.total }}</td>
+      <td>{{ subject.total }}{% if subject.subject in moderated_subjects %}*{% endif %}</td>
       <td>{{ subject.grade }}</td>
     </tr>
   {% empty %}
     <tr><td colspan="3">No scores recorded for {{ term }}.</td></tr>
   {% endfor %}
 </table>
+{% if moderated_subjects %}<p>* Moderated score: an approved score moderation changed the recorded marks; the original marks and reason are kept on the <a href="{% url 'eduassess:moderation' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">moderation record</a>.</p>{% endif %}
 {% if scores %}
   <p>Raw marks:
     {% for score in scores %}
-      {{ score.subject.name }} CA {{ score.ca_score }}/{{ score.ca_max }},
+      {{ score.subject.name }}{% if score.subject.name in moderated_subjects %}*{% endif %} CA {{ score.ca_score }}/{{ score.ca_max }},
       exam {{ score.exam_score }}/{{ score.exam_max }}{% if not forloop.last %}; {% endif %}
     {% endfor %}
   </p>

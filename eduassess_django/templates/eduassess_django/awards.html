@@ -1,0 +1,79 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Awards - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Awards &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+<p>
+  Awards are computed from the recorded scores and register for the
+  chosen class. Ties are included, so a section may list more
+  students than the top-N cutoff. Every section states its criteria
+  and denominator; certificates are only issued for awards the
+  recorded data actually produces.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id" required>
+      <option value="">Choose a class</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class and school_class.pk == selected_class.pk %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Top N <input type="number" name="top_n" value="{{ top_n }}" min="1" step="1"></label>
+  <label>Previous term <input type="text" name="previous_term" value="{{ previous_term }}" placeholder="inferred for Term 2+"></label>
+  <label>Previous session <input type="text" name="previous_session" value="{{ previous_session }}"></label>
+  <button type="submit">Show awards</button>
+</form>
+
+{% if awards_data %}
+  <p>
+    {{ awards_data.class_name }} &middot;
+    {{ awards_data.denominators.students_in_class }} student(s) in class,
+    {{ awards_data.denominators.students_with_scores }} with recorded scores,
+    {{ awards_data.denominators.students_with_register }} with register records
+    ({{ awards_data.denominators.register_student_days }} recorded student-days).
+  </p>
+  <form method="post" action="{% url 'eduassess:award_certificates_zip' %}">
+    {% csrf_token %}
+    <input type="hidden" name="class_id" value="{{ awards_data.class_id }}">
+    <input type="hidden" name="term" value="{{ term }}">
+    <input type="hidden" name="session" value="{{ session }}">
+    <input type="hidden" name="top_n" value="{{ top_n }}">
+    <input type="hidden" name="previous_term" value="{{ previous_term }}">
+    <input type="hidden" name="previous_session" value="{{ previous_session }}">
+    <button type="submit">Download all certificates (ZIP)</button>
+  </form>
+
+  {% for section in awards_data.sections %}
+    <h2>{{ section.title }}</h2>
+    <p>{{ section.criteria }}</p>
+    <table>
+      <tr>
+        <th>Rank</th><th>Student</th><th>ID</th><th>Award</th>
+        <th>Value</th><th>Criteria</th><th>Certificate</th>
+      </tr>
+      {% for award in section.awards %}
+        <tr>
+          <td>{{ award.rank }}</td>
+          <td>{{ award.name }}</td>
+          <td>{{ award.student_id }}</td>
+          <td>{{ award.label }}{% if award.note %}<br>{{ award.note }}{% endif %}</td>
+          <td>{{ award.value }}</td>
+          <td>{{ award.criteria }}</td>
+          <td>
+            <a href="{% url 'eduassess:award_certificate' %}?class_id={{ awards_data.class_id }}&amp;term={{ term|urlencode }}&amp;session={{ session|urlencode }}&amp;top_n={{ top_n }}&amp;previous_term={{ previous_term|urlencode }}&amp;previous_session={{ previous_session|urlencode }}&amp;kind={{ award.kind|urlencode }}&amp;student_id={{ award.student_id|urlencode }}&amp;label={{ award.label|urlencode }}">HTML</a>
+            &middot;
+            <a href="{% url 'eduassess:award_certificate_pdf' %}?class_id={{ awards_data.class_id }}&amp;term={{ term|urlencode }}&amp;session={{ session|urlencode }}&amp;top_n={{ top_n }}&amp;previous_term={{ previous_term|urlencode }}&amp;previous_session={{ previous_session|urlencode }}&amp;kind={{ award.kind|urlencode }}&amp;student_id={{ award.student_id|urlencode }}&amp;label={{ award.label|urlencode }}">PDF</a>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7">No awards in this section from the recorded data (denominator: {{ section.denominator }}).</td></tr>
+      {% endfor %}
+    </table>
+  {% endfor %}
+{% else %}
+  <p>Choose a class to see its awards.</p>
+{% endif %}
+{% endblock %}

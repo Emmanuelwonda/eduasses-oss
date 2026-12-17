@@ -1,0 +1,112 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Score moderation - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Score moderation &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+<p>
+  Propose a correction to recorded CA/exam marks, with a mandatory
+  reason. An approver approves or rejects it; approving updates the
+  score (the original marks stay on the record and can be restored
+  by reversing). Approved moderations are marked <strong>*</strong>
+  in results and on the broadsheet.
+  {% if require_approver %}Only approver-group members may decide.{% endif %}
+  {% if separation_of_duties %}Separation of duties is on: the proposer cannot decide their own proposal.{% endif %}
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Status
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}"{% if value == status %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+
+<h2>Propose a moderation</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="propose">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <p>
+    <label>Student
+      <select name="student_pk" required>
+        <option value="">Choose a student</option>
+        {% for student in students %}
+          <option value="{{ student.pk }}">{{ student.full_name }} ({{ student.student_id }}){% if student.school_class %} - {{ student.school_class }}{% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Subject
+      <select name="subject_id" required>
+        <option value="">Choose a subject</option>
+        {% for subject in subjects %}
+          <option value="{{ subject.pk }}">{{ subject.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </p>
+  <p>
+    <label>Proposed CA score <input type="number" step="any" min="0" name="proposed_ca_score" required></label>
+    <label>Proposed exam score <input type="number" step="any" min="0" name="proposed_exam_score" required></label>
+  </p>
+  <p>
+    <label>Reason (mandatory)
+      <textarea name="reason" rows="3" required placeholder="Why should the recorded marks change?"></textarea>
+    </label>
+  </p>
+  <button type="submit">Propose moderation</button>
+</form>
+
+<h2>Moderation records</h2>
+<table>
+  <tr>
+    <th>#</th><th>Student</th><th>Subject</th><th>Original</th>
+    <th>Proposed</th><th>Reason</th><th>Status</th><th>Proposed by</th>
+    <th>Decided by</th><th>Action</th>
+  </tr>
+  {% for record in records %}
+    <tr>
+      <td>{{ record.pk }}</td>
+      <td>{{ record.student.full_name }} ({{ record.student.student_id }})</td>
+      <td>{{ record.subject.name }}</td>
+      <td>CA {{ record.original_ca_score }}/{{ record.original_ca_max }}, exam {{ record.original_exam_score }}/{{ record.original_exam_max }}</td>
+      <td>CA {{ record.proposed_ca_score }} ({{ record.ca_delta|stringformat:"+g" }}), exam {{ record.proposed_exam_score }} ({{ record.exam_delta|stringformat:"+g" }})</td>
+      <td>{{ record.reason }}{% if record.decision_note %}<br>Note: {{ record.decision_note }}{% endif %}</td>
+      <td>{{ record.get_status_display }}</td>
+      <td>{{ record.proposer_label|default:"-" }}</td>
+      <td>{{ record.approver_label|default:"-" }}{% if record.reversed_by_label %}<br>Reversed by {{ record.reversed_by_label }}{% endif %}</td>
+      <td>
+        {% if record.status == "proposed" %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="term" value="{{ term }}">
+            <input type="hidden" name="session" value="{{ session }}">
+            <input type="hidden" name="record_id" value="{{ record.pk }}">
+            <label>Note <input type="text" name="note"></label>
+            <button type="submit" name="action" value="approve">Approve</button>
+            <button type="submit" name="action" value="reject">Reject</button>
+          </form>
+        {% elif record.status == "approved" %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="term" value="{{ term }}">
+            <input type="hidden" name="session" value="{{ session }}">
+            <input type="hidden" name="record_id" value="{{ record.pk }}">
+            <label>Note <input type="text" name="note"></label>
+            <button type="submit" name="action" value="reverse">Reverse (restore original)</button>
+          </form>
+        {% else %}
+          -
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="10">No moderation records for this period.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
