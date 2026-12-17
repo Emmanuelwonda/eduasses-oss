@@ -31,7 +31,7 @@ from eduassess.ai import AIError
 from eduassess.csv_io import import_students_csv
 from eduassess.report import render_report_card_html
 
-from . import services
+from . import ratelimit, services
 from .forms import (
     ApiKeyForm, AttendanceForm, AuditFilterForm, BackupRestoreForm,
     CommentDecisionForm, CSVImportForm, DomainRatingForm,
@@ -55,6 +55,107 @@ def staff_required(view_func):
         return view_func(request, *args, **kwargs)
 
     return _wrapped
+
+
+# ---------------------------------------------------------------------------
+# v0.9: rate limiting + upload limits
+#
+# Buckets/settings live in ``ratelimit`` (EDUASSESS_RATE_LIMIT_*,
+# fail-open on cache errors). Every 429 body is generic and identical
+# regardless of whether the underlying token/key/student exists, and
+# the guardian check runs before the token is resolved, so limiting
+# cannot be used to enumerate links, keys or students.
+# ---------------------------------------------------------------------------
+
+DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+DEFAULT_MAX_BACKUP_BYTES = 20 * 1024 * 1024
+_NO_BACKUP_DATA = object()
+
+
+def _rate_limited_json(result):
+    response = JsonResponse(
+        {"error": "too many requests", "code": "rate_limited"}, status=429
+    )
+    response["Retry-After"] = str(result.retry_after)
+    return response
+
+
+def _rate_limited_text(result):
+    response = HttpResponse(
+        "Too many requests. Please try again later.",
+        status=429,
+        content_type="text/plain; charset=utf-8",
+    )
+    response["Retry-After"] = str(result.retry_after)
+    return response
+
+
+def _generate_bucket(request):
+    """Per-actor generate bucket (still keyed by hashed client IP)."""
+    user = getattr(request, "user", None)
+    if user is not None and getattr(user, "is_authenticated", False):
+        return f"generate:user:{user.pk}"
+    row = getattr(request, "api_key", None)
+    if row is not None:
+        return f"generate:api-key:{getattr(row, 'pk', '')}"
+    return "generate"
+
+
+def _max_upload_bytes(setting_name, default):
+    """Positive int setting, else ``default`` (fail safe, not open)."""
+    try:
+        value = int(getattr(settings, setting_name, default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def _upload_error(upload, allowed_extensions, setting_name, default_max,
+                  label):
+    """Clear error string for a bad upload, or ``None`` if acceptable.
+
+    Checked from ``upload.size``/name and a peeked magic prefix
+    *before* the whole file is read into memory. A non-positive or
+    unparsable ``setting_name`` falls back to the default limit rather
+    than disabling it.
+    """
+    import os
+
+    name = getattr(upload, "name", "") or ""
+    extension = os.path.splitext(name)[1].lower()
+    if extension not in allowed_extensions:
+        allowed = " or ".join(sorted(allowed_extensions))
+        return (
+            f"Unsupported file type {extension or '(none)'!r}: "
+            f"upload a {allowed} file."
+        )
+    max_bytes = _max_upload_bytes(setting_name, default_max)
+    size = getattr(upload, "size", None)
+    if size is not None and size > max_bytes:
+        return (
+            f"{label} is too large ({size} bytes); the limit is "
+            f"{max_bytes} bytes ({max_bytes / (1024 * 1024):g} MB, "
+            f"setting {setting_name}). Split the file or ask an "
+            "administrator to raise the limit."
+        )
+    # Content sniff: peek at the first bytes, then rewind. If the
+    # upload is not seekable, skip sniffing rather than consume it --
+    # the parsers still validate the full content afterwards.
+    try:
+        head = upload.read(512)
+        upload.seek(0)
+    except Exception:
+        return None
+    if isinstance(head, str):
+        head = head.encode("utf-8", "ignore")
+    if extension == ".xlsx" and not head.startswith(b"PK\x03\x04"):
+        return "This .xlsx file is not a valid XLSX (ZIP) file."
+    if extension == ".csv" and (head.startswith(b"PK\x03\x04")
+                                 or b"\x00" in head):
+        return "This .csv file does not look like CSV text."
+    if extension == ".json" and head.lstrip()[:1] not in (b"{", b"["):
+        return "This .json file does not look like a backup JSON file."
+    return None
 
 
 def _term_from(request, source="GET"):
@@ -161,8 +262,26 @@ def csv_import(request):
             term = form.cleaned_data["term"]
             session = form.cleaned_data.get("session", "")
             upload = form.cleaned_data["csv_file"]
+            upload_error = _upload_error(
+                upload, {".csv", ".xlsx"},
+                "EDUASSESS_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES,
+                "Scores file",
+            )
+            if upload_error:
+                form.add_error("csv_file", upload_error)
+                return render(
+                    request, "eduassess_django/import.html", {"form": form}
+                )
             try:
                 raw = upload.read()
+                if len(raw) > _max_upload_bytes(
+                        "EDUASSESS_MAX_UPLOAD_BYTES",
+                        DEFAULT_MAX_UPLOAD_BYTES):
+                    raise ValueError(
+                        "Scores file is too large; the limit is "
+                        f"{_max_upload_bytes('EDUASSESS_MAX_UPLOAD_BYTES', DEFAULT_MAX_UPLOAD_BYTES)} "
+                        "bytes (setting EDUASSESS_MAX_UPLOAD_BYTES)."
+                    )
                 if services.is_xlsx_upload(upload.name, raw):
                     try:
                         from eduassess.xlsx_io import import_students_xlsx
@@ -247,6 +366,20 @@ def generate_comment(request, pk):
     else:
         term = _term_from(request, "POST")
         session = _session_from(request, "POST")
+    limit_result = ratelimit.check_setting_rate_limit(
+        request, "EDUASSESS_RATE_LIMIT_GENERATE", _generate_bucket(request)
+    )
+    if not limit_result.allowed:
+        messages.error(
+            request,
+            "Too many comment generation requests. Please wait "
+            f"{limit_result.retry_after} seconds and try again.",
+        )
+        response = redirect(
+            f"{_student_url(student)}{_period_query(term, session)}"
+        )
+        response["Retry-After"] = str(limit_result.retry_after)
+        return response
     try:
         approval = services.create_comment_suggestion(
             student, term=term, actor=request.user, session=session,
@@ -627,11 +760,26 @@ def _api_gate(request, scope):
     cannot set the key header); a staff session passes only with the
     usual CSRF check on unsafe methods; everyone else gets the same
     403 JSON the API has always returned.
+
+    Invalid API keys from unauthenticated callers are rate-limited
+    (``EDUASSESS_RATE_LIMIT_API_AUTH_FAILURES``, failures only: valid
+    keys and staff sessions are never counted, and a staff session is
+    never blocked by someone else's failures from the same address).
+    Once the failure budget is spent, further key attempts get a
+    generic 429 -- identical whether the key exists or not.
     """
     user = getattr(request, "user", None)
     authenticated = bool(user is not None and user.is_authenticated)
     is_staff = bool(authenticated and user.is_staff)
-    row = _authenticate_api_key(request) if _api_key_raw(request) else None
+    raw_key = _api_key_raw(request)
+    if raw_key and not authenticated:
+        peek = ratelimit.peek_setting_rate_limit(
+            request, "EDUASSESS_RATE_LIMIT_API_AUTH_FAILURES",
+            "api_auth_failures",
+        )
+        if not peek.allowed:
+            return _rate_limited_json(peek)
+    row = _authenticate_api_key(request) if raw_key else None
     if row is not None and (scope is None or _api_key_allows(row, scope)):
         request.api_key = row
         return None
@@ -643,10 +791,20 @@ def _api_gate(request, scope):
             return None
         return JsonResponse({"error": "staff access required"}, status=403)
     if row is not None:
+        # Valid key, insufficient scope: an authorisation failure,
+        # not counted against the auth-failure budget.
         return JsonResponse(
             {"error": "insufficient scope", "code": "insufficient_scope"},
             status=403,
         )
+    if raw_key:
+        # Count this invalid-key failure (only failures are counted).
+        result = ratelimit.check_setting_rate_limit(
+            request, "EDUASSESS_RATE_LIMIT_API_AUTH_FAILURES",
+            "api_auth_failures",
+        )
+        if not result.allowed:
+            return _rate_limited_json(result)
     return JsonResponse({"error": "authentication required"}, status=403)
 
 
@@ -1079,8 +1237,14 @@ def api_generate_comment(request, pk):
     (not_configured/auth/rate_limit/timeout/invalid_response/
     monthly_cap_exceeded) and no stack trace. Success is 201 with the
     pending suggestion's provenance; it still needs teacher approval
-    before it can print.
+    before it can print. Rate-limited per actor
+    (``EDUASSESS_RATE_LIMIT_GENERATE``) with a generic 429 JSON.
     """
+    limit_result = ratelimit.check_setting_rate_limit(
+        request, "EDUASSESS_RATE_LIMIT_GENERATE", _generate_bucket(request)
+    )
+    if not limit_result.allowed:
+        return _rate_limited_json(limit_result)
     student = get_object_or_404(Student, pk=pk)
     params = _api_params(request)
     term = services.normalise_term(params.get("term"))
@@ -1604,8 +1768,25 @@ def _guardian_headers(response):
     return response
 
 
+def _guardian_rate_limit(request):
+    """Generic 429 response when over the guardian budget, else None.
+
+    Checked before the token is resolved, so the response is identical
+    for valid, expired, revoked and invented tokens.
+    """
+    result = ratelimit.check_setting_rate_limit(
+        request, "EDUASSESS_RATE_LIMIT_GUARDIAN", "guardian"
+    )
+    if result.allowed:
+        return None
+    return _guardian_headers(_rate_limited_text(result))
+
+
 def guardian_report(request, token):
     """GET guardian/<token>/ -- the approved report, or generic 404."""
+    limited = _guardian_rate_limit(request)
+    if limited is not None:
+        return limited
     row, student, term, session, result, workflow = _guardian_report(token)
     from django.urls import reverse
 
@@ -1631,6 +1812,9 @@ def guardian_report(request, token):
 
 def guardian_report_pdf(request, token):
     """GET guardian/<token>/report.pdf -- same gate as the HTML page."""
+    limited = _guardian_rate_limit(request)
+    if limited is not None:
+        return limited
     row, student, term, session, result, workflow = _guardian_report(token)
     try:
         from eduassess.pdf_report import render_report_card_pdf
@@ -1970,14 +2154,37 @@ def backup_page(request):
         if form.is_valid():
             import json
 
-            raw = form.cleaned_data["backup_file"].read()
-            try:
-                data = json.loads(raw.decode("utf-8-sig"))
-            except (ValueError, UnicodeDecodeError) as exc:
-                form.add_error(
-                    "backup_file", f"Not a valid backup JSON file: {exc}"
-                )
+            upload = form.cleaned_data["backup_file"]
+            upload_error = _upload_error(
+                upload, {".json"},
+                "EDUASSESS_MAX_BACKUP_BYTES", DEFAULT_MAX_BACKUP_BYTES,
+                "Backup file",
+            )
+            raw = b""
+            if upload_error:
+                form.add_error("backup_file", upload_error)
             else:
+                raw = upload.read()
+                if len(raw) > _max_upload_bytes(
+                        "EDUASSESS_MAX_BACKUP_BYTES",
+                        DEFAULT_MAX_BACKUP_BYTES):
+                    form.add_error(
+                        "backup_file",
+                        "Backup file is too large; the limit is "
+                        f"{_max_upload_bytes('EDUASSESS_MAX_BACKUP_BYTES', DEFAULT_MAX_BACKUP_BYTES)} "
+                        "bytes (setting EDUASSESS_MAX_BACKUP_BYTES).",
+                    )
+                    raw = b""
+            data = _NO_BACKUP_DATA
+            if not form.errors:
+                try:
+                    data = json.loads(raw.decode("utf-8-sig"))
+                except (ValueError, UnicodeDecodeError) as exc:
+                    form.add_error(
+                        "backup_file",
+                        f"Not a valid backup JSON file: {exc}",
+                    )
+            if data is not _NO_BACKUP_DATA:
                 apply = form.cleaned_data["action"] == "apply"
                 report = services.import_backup(
                     data, dry_run=not apply, actor=request.user

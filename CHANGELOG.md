@@ -5,6 +5,40 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
+### Added
+- Core `eduassess.security` (zero-dependency): CSV
+  formula-injection escaping applied to all CSV exports,
+  `safe_filename`, upload-size checks, zip entry/size/ratio
+  guards (traversal/symlink/duplicate rejection), log redaction
+  (`redact_text`/`RedactingFilter` — keys, bearer tokens,
+  passwords, guardian-link tokens), fixed-window rate limiter
+  with injectable clock, retention cutoff helper. Bulk ZIP gains
+  PDF-count/total-size caps.
+- Django `SecurityHeadersMiddleware`: CSP (no inline script;
+  documented `style-src 'unsafe-inline'`), nosniff, referrer and
+  permissions policies, frame denial, COOP; never overwrites
+  view-set headers. Configurable via `EDUASSESS_CSP` /
+  `EDUASSESS_SECURITY_HEADERS_ENABLED`.
+- Cache-based rate limiting on guardian report links, API-key
+  auth failures (failures only) and comment generation
+  (`EDUASSESS_RATE_LIMIT_*`); generic 429 + `Retry-After`, no
+  enumeration leak; fail-open on cache errors, documented.
+- Upload size/type limits on CSV/XLSX/backup imports, checked
+  before reading (`EDUASSESS_MAX_UPLOAD_BYTES` /
+  `EDUASSESS_MAX_BACKUP_BYTES`); audit CSV export escaped.
+- `purge_expired` management command (dry-run default) for
+  expired guardian links, old notification outbox and old audit
+  rows (`EDUASSESS_RETENTION_*_DAYS`).
+- Hardened production settings example: env-gated secure
+  cookies, HSTS, SSL redirect, session age/browser-close,
+  structured logging with redaction filter; generic 404/500
+  templates.
+- `docs/privacy-and-retention.md`, expanded `SECURITY.md`
+  (supported versions, disclosure, hardening checklist), and
+  `ROADMAP.md` toward v1.0 with honest remaining gaps.
+
 ## [0.8.0] - 2026-12-17
 
 ### Added

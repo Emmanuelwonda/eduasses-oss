@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.8.0). It is built
+> **Honest status:** this is a new project (v0.9.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -31,6 +31,35 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v0.9
+
+- **Security headers** — `SecurityHeadersMiddleware` (CSP with no
+  inline script; `style-src 'unsafe-inline'` is the one documented
+  weakening because templates/report HTML use inline styles),
+  nosniff, referrer/permissions policies, frame denial. Existing
+  view headers (e.g. guardian `no-referrer`) are never weakened.
+  Note: Django admin's inline JS needs a host `EDUASSESS_CSP`
+  override if you use admin behind this middleware.
+- **Rate limiting** — cache-based fixed-window limits on guardian
+  report links (30/60s), API-key auth failures (10/60s, failures
+  only) and comment generation (20/60s), configurable via
+  `EDUASSESS_RATE_LIMIT_*`; generic `429` + `Retry-After`, no
+  enumeration leak. Fail-open on cache errors (abuse damping, not
+  an auth control).
+- **Input hardening** — upload size/type limits on CSV/XLSX/backup
+  imports (`EDUASSESS_MAX_UPLOAD_BYTES` 5 MiB,
+  `EDUASSESS_MAX_BACKUP_BYTES` 20 MiB), CSV formula-injection
+  escaping on every export, zip entry/size/ratio guards, filename
+  sanitisation, bulk ZIP caps.
+- **Privacy + retention** — `purge_expired` management command
+  (dry-run by default; `--apply` deletes expired guardian links,
+  old outbox rows and old audit rows per `EDUASSESS_RETENTION_*`),
+  log redaction filter (keys/tokens/passwords masked), generic
+  404/500 pages, hardened production settings example (secure
+  cookies, HSTS, session timeout, structured logging). See
+  [docs/privacy-and-retention.md](docs/privacy-and-retention.md),
+  [SECURITY.md](SECURITY.md) and [ROADMAP.md](ROADMAP.md).
 
 ## What's in v0.8
 
@@ -272,6 +301,10 @@ own provider before trusting it with real comments, and see
   privacy checklist.
 - [Guardian access](docs/guardian-access.md) — signed expiring
   report links, dashboard, API keys, notification outbox.
+- [Privacy & retention](docs/privacy-and-retention.md) — data
+  inventory, PII-to-AI invariant, retention/purge, upload limits,
+  log redaction, dependency policy.
+- [Roadmap](ROADMAP.md) — path to v1.0 and honest remaining gaps.
 - [Releasing](docs/releasing.md) — maintainer checklist: verify,
   build sdist/wheel, tag, GitHub release, PyPI when ready.
 

@@ -11,6 +11,11 @@ imports as a separate :class:`~eduassess.models.Student` entry, so one
 file can carry several terms. Rows for the same
 ``(student_id, term, session)`` must agree on name and class; a conflict
 raises ``ValueError`` naming the CSV line.
+
+Exports escape string cells that would be read as spreadsheet formulas
+(see :func:`eduassess.security.escape_csv_cell`); ordinary values are
+exported unchanged and round-trip exactly, while a trigger-leading
+value (``=...``, ``@...``) gains a protective leading quote.
 """
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ import io
 
 from .gradebook import StudentResult
 from .models import Student, SubjectScore
+from .security import escape_csv_cell
 
 IMPORT_FIELDS = ["student_id", "name", "class_name", "subject",
                  "ca_score", "exam_score", "ca_max", "exam_max",
@@ -134,11 +140,14 @@ def export_students_csv(students: list[Student]) -> str:
     for student in students:
         for s in student.scores:
             writer.writerow({
-                "student_id": student.student_id, "name": student.name,
-                "class_name": student.class_name, "subject": s.subject,
+                "student_id": escape_csv_cell(student.student_id),
+                "name": escape_csv_cell(student.name),
+                "class_name": escape_csv_cell(student.class_name),
+                "subject": escape_csv_cell(s.subject),
                 "ca_score": s.ca_score, "exam_score": s.exam_score,
                 "ca_max": s.ca_max, "exam_max": s.exam_max,
-                "term": student.term, "session": student.session,
+                "term": escape_csv_cell(student.term),
+                "session": escape_csv_cell(student.session),
             })
     return out.getvalue()
 
@@ -150,7 +159,12 @@ def export_results_csv(results: list[StudentResult]) -> str:
                      "grade", "average", "position", "term", "session"])
     for r in results:
         for s in r.subjects:
-            writer.writerow([r.student_id, r.name, r.class_name, s.subject,
-                             s.total, s.grade, r.average, r.position,
-                             getattr(r, "term", ""), getattr(r, "session", "")])
+            writer.writerow([escape_csv_cell(r.student_id),
+                             escape_csv_cell(r.name),
+                             escape_csv_cell(r.class_name),
+                             escape_csv_cell(s.subject),
+                             s.total, escape_csv_cell(s.grade),
+                             r.average, r.position,
+                             escape_csv_cell(getattr(r, "term", "")),
+                             escape_csv_cell(getattr(r, "session", ""))])
     return out.getvalue()

@@ -23,6 +23,7 @@ from .branding import (
     coerce_branding, coerce_layout, school_header_html,
 )
 from .gradebook import StudentResult
+from .security import escape_csv_cell
 
 
 @dataclass(frozen=True)
@@ -125,8 +126,11 @@ def export_transcript_csv(transcript: Transcript) -> str:
     for entry in transcript.entries:
         if not entry.subjects:
             writer.writerow([
-                transcript.student_id, transcript.name, entry.session,
-                entry.term, entry.class_name, "", "", "",
+                escape_csv_cell(transcript.student_id),
+                escape_csv_cell(transcript.name),
+                escape_csv_cell(entry.session),
+                escape_csv_cell(entry.term),
+                escape_csv_cell(entry.class_name), "", "", "",
                 "", entry.position if entry.position is not None else "",
                 transcript.cumulative_average
                 if transcript.cumulative_average is not None else "",
@@ -134,8 +138,13 @@ def export_transcript_csv(transcript: Transcript) -> str:
             continue
         for s in entry.subjects:
             writer.writerow([
-                transcript.student_id, transcript.name, entry.session,
-                entry.term, entry.class_name, s.subject, s.total, s.grade,
+                escape_csv_cell(transcript.student_id),
+                escape_csv_cell(transcript.name),
+                escape_csv_cell(entry.session),
+                escape_csv_cell(entry.term),
+                escape_csv_cell(entry.class_name),
+                escape_csv_cell(s.subject), s.total,
+                escape_csv_cell(s.grade),
                 entry.average,
                 entry.position if entry.position is not None else "",
                 transcript.cumulative_average,

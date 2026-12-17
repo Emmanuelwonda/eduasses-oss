@@ -3237,8 +3237,36 @@ def audit_actions() -> list:
     )
 
 
+def _escape_csv_cell(value) -> str:
+    """Neutralise spreadsheet formula injection in one CSV cell.
+
+    Uses the core ``eduassess.security.escape_csv_cell`` when present
+    (v0.9 core), with an identical local fallback so this layer works
+    before/without it: a cell whose first non-space character could
+    start a formula (``= + - @`` or a leading tab/CR) is prefixed
+    with a single quote, which spreadsheets display as text.
+    """
+    text = "" if value is None else str(value)
+    try:
+        from eduassess.security import escape_csv_cell
+
+        return str(escape_csv_cell(text))
+    except Exception:
+        pass
+    stripped = text.lstrip(" \t\r\n")
+    if stripped[:1] in ("=", "+", "-", "@") or text[:1] in ("\t", "\r"):
+        return "'" + text
+    return text
+
+
 def audit_csv_text(entries) -> str:
-    """Audit entries as CSV text (header: created_at,action,...)."""
+    """Audit entries as CSV text (header: created_at,action,...).
+
+    Every data cell is formula-escaped (see ``_escape_csv_cell``):
+    actor labels, student IDs and details are user-influenced text
+    and must not execute as spreadsheet formulas when staff open the
+    export.
+    """
     import csv
     import io
 
@@ -3249,17 +3277,19 @@ def audit_csv_text(entries) -> str:
     )
     for entry in entries:
         writer.writerow([
-            _iso_or_none(_row_value(entry, "created_at")) or "",
-            _row_value(entry, "action", ""),
-            _row_value(entry, "actor_label", "")
-            or _actor_label(_row_value(entry, "actor")),
-            (
+            _escape_csv_cell(
+                _iso_or_none(_row_value(entry, "created_at")) or ""),
+            _escape_csv_cell(_row_value(entry, "action", "")),
+            _escape_csv_cell(
+                _row_value(entry, "actor_label", "")
+                or _actor_label(_row_value(entry, "actor"))),
+            _escape_csv_cell(
                 entry.student.student_id
                 if getattr(entry, "student_id", None)
                 and getattr(entry, "student", None) is not None
                 else _row_value(entry, "student_id", "") or ""
             ),
-            _row_value(entry, "detail", ""),
+            _escape_csv_cell(_row_value(entry, "detail", "")),
         ])
     return out.getvalue()
 

@@ -28,6 +28,24 @@ Everything sensitive or site-specific comes from the environment; see
   page branding wins once saved).
 * ``DJANGO_LANGUAGE_CODE`` / ``DJANGO_TIME_ZONE`` -- defaults ``en`` /
   ``UTC``. Only English translations ship; see docs/localisation.md.
+* ``EDUASSESS_SECURE_COOKIES`` -- Secure session/CSRF cookies
+  (default on unless ``DJANGO_DEBUG``). Turn off only for plain-HTTP
+  local troubleshooting; browsers will not send Secure cookies over
+  HTTP, so logins would silently fail there.
+* ``EDUASSESS_HSTS_SECONDS`` -- HSTS max-age (default 31536000 when
+  secure cookies are on, else 0). Only enable HSTS once HTTPS works
+  for the hostname; browsers remember it.
+* ``EDUASSESS_SECURE_SSL_REDIRECT`` -- redirect HTTP to HTTPS
+  (default off: behind Render/Railway/nginx the proxy usually does
+  this, and enabling both can loop). Turn on only when Django itself
+  terminates/sees the original scheme correctly.
+* ``EDUASSESS_SESSION_COOKIE_AGE`` -- session lifetime seconds
+  (default 28800 = 8 hours); ``EDUASSESS_SESSION_EXPIRE_AT_BROWSER_CLOSE``
+  (default on, for shared school computers);
+  ``EDUASSESS_COOKIE_SAMESITE`` (default ``Lax``).
+* ``EDUASSESS_LOG_LEVEL`` -- log level for EduAssess/Django loggers
+  (default ``INFO``). Log lines are key=value structured and pass
+  through the core secret-redacting filter when available.
 
 AI provider keys (``EDUASSESS_AI_*``) are read from the environment by
 the core at call time; they never belong in settings or the database.
@@ -50,6 +68,16 @@ def _env_bool(name, default=False):
     if raw is None:
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be an integer, got {raw!r}")
 
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
@@ -85,6 +113,11 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First, so its response phase runs last and it never overwrites
+    # a header a view set deliberately (e.g. guardian no-referrer).
+    # CSP/security headers: see eduassess_django.middleware
+    # (EDUASSESS_CSP / EDUASSESS_SECURITY_HEADERS_ENABLED settings).
+    "eduassess_django.middleware.SecurityHeadersMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -143,11 +176,97 @@ LOGIN_REDIRECT_URL = "/eduassess/"
 LOGOUT_REDIRECT_URL = "/accounts/login/"
 
 # Behind a TLS-terminating proxy (Render/Railway/nginx) trust its
-# forwarded-proto header; cookies are Secure unless DEBUG is on.
+# forwarded-proto header. Cookies are Secure unless DEBUG is on or
+# EDUASSESS_SECURE_COOKIES explicitly turns them off.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
+EDUASSESS_SECURE_COOKIES = _env_bool("EDUASSESS_SECURE_COOKIES", not DEBUG)
+SESSION_COOKIE_SECURE = EDUASSESS_SECURE_COOKIES
+CSRF_COOKIE_SECURE = EDUASSESS_SECURE_COOKIES
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 
+# HSTS only makes sense over working HTTPS, so it follows the
+# secure-cookie switch unless EDUASSESS_HSTS_SECONDS overrides it.
+SECURE_HSTS_SECONDS = _env_int(
+    "EDUASSESS_HSTS_SECONDS", 31536000 if EDUASSESS_SECURE_COOKIES else 0
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool(
+    "EDUASSESS_HSTS_INCLUDE_SUBDOMAINS", False
+)
+SECURE_HSTS_PRELOAD = _env_bool("EDUASSESS_HSTS_PRELOAD", False)
+# Default off: the TLS proxy normally redirects already, and doing it
+# in both places can loop. Enable only when Django sees the true scheme.
+SECURE_SSL_REDIRECT = _env_bool("EDUASSESS_SECURE_SSL_REDIRECT", False)
+
+SESSION_COOKIE_AGE = _env_int("EDUASSESS_SESSION_COOKIE_AGE", 8 * 60 * 60)
+SESSION_EXPIRE_AT_BROWSER_CLOSE = _env_bool(
+    "EDUASSESS_SESSION_EXPIRE_AT_BROWSER_CLOSE", True
+)
+_samesite = os.environ.get("EDUASSESS_COOKIE_SAMESITE", "Lax").strip()
+if _samesite not in ("Lax", "Strict", "None"):
+    raise ImproperlyConfigured(
+        "EDUASSESS_COOKIE_SAMESITE must be Lax, Strict or None, "
+        f"got {_samesite!r}"
+    )
+SESSION_COOKIE_SAMESITE = _samesite
+CSRF_COOKIE_SAMESITE = _samesite
+
 EDUASSESS_SCHOOL_NAME = os.environ.get("EDUASSESS_SCHOOL_NAME", "School")
+
+# Structured key=value logging to stdout (the platform collects it).
+# When the core's secret-redacting filter is importable it scrubs
+# API keys/tokens from every record; without it, logging still works
+# (EduAssess code never logs secrets deliberately either way).
+_LOG_LEVEL = os.environ.get("EDUASSESS_LOG_LEVEL", "INFO").strip().upper()
+if _LOG_LEVEL not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+    raise ImproperlyConfigured(
+        f"EDUASSESS_LOG_LEVEL must be a logging level, got {_LOG_LEVEL!r}"
+    )
+try:
+    from eduassess.security import RedactingFilter as _RedactingFilter  # noqa: F401
+except Exception:
+    _LOG_FILTERS = {}
+    _LOG_HANDLER_FILTERS = []
+else:
+    _LOG_FILTERS = {"redacting": {"()": "eduassess.security.RedactingFilter"}}
+    _LOG_HANDLER_FILTERS = ["redacting"]
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": _LOG_FILTERS,
+    "formatters": {
+        "structured": {
+            "format": (
+                "time=%(asctime)s level=%(levelname)s "
+                "logger=%(name)s message=%(message)s"
+            ),
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "structured",
+            "filters": _LOG_HANDLER_FILTERS,
+        },
+    },
+    "loggers": {
+        "eduassess": {
+            "handlers": ["console"], "level": _LOG_LEVEL,
+            "propagate": False,
+        },
+        "eduassess_django": {
+            "handlers": ["console"], "level": _LOG_LEVEL,
+            "propagate": False,
+        },
+        "django": {
+            "handlers": ["console"], "level": _LOG_LEVEL,
+            "propagate": False,
+        },
+        "django.request": {
+            "handlers": ["console"], "level": "WARNING",
+            "propagate": False,
+        },
+    },
+    "root": {"handlers": ["console"], "level": "WARNING"},
+}

@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -29,6 +29,11 @@ from .xlsx_io import (
     import_students_xlsx, read_xlsx, validate_students_xlsx, write_xlsx,
 )
 from .pdf_report import render_report_card_pdf
+from .security import (
+    FixedWindowRateLimiter, RateLimitResult, RedactingFilter,
+    check_upload_size, escape_csv_cell, escape_csv_row, redact_text,
+    retention_cutoff, safe_filename, validate_zip_entries,
+)
 from .models import EXAMPLE_BANDS, GradeBand, GradingConfig, Student, SubjectScore
 
 __all__ = [
@@ -48,4 +53,8 @@ __all__ = [
     "write_xlsx", "read_xlsx", "import_students_xlsx",
     "validate_students_xlsx", "export_students_xlsx",
     "export_results_xlsx", "export_broadsheet_xlsx",
+    "FixedWindowRateLimiter", "RateLimitResult", "RedactingFilter",
+    "check_upload_size", "escape_csv_cell", "escape_csv_row",
+    "redact_text", "retention_cutoff", "safe_filename",
+    "validate_zip_entries",
 ]

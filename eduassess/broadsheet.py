@@ -14,6 +14,7 @@ import statistics
 
 from .gradebook import StudentResult
 from .models import GradingConfig
+from .security import escape_csv_cell
 
 
 def _position_order(results: list[StudentResult]) -> list[StudentResult]:
@@ -62,11 +63,14 @@ def export_broadsheet_csv(results: list[StudentResult]) -> str:
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["student_id", "name", "class_name", "term", "session",
-                     *sheet["subjects"], "total", "average", "position"])
+                     *[escape_csv_cell(subject)
+                       for subject in sheet["subjects"]],
+                     "total", "average", "position"])
     for row in sheet["rows"]:
         writer.writerow([
-            row["student_id"], row["name"], row["class_name"],
-            row["term"], row["session"],
+            escape_csv_cell(row["student_id"]), escape_csv_cell(row["name"]),
+            escape_csv_cell(row["class_name"]),
+            escape_csv_cell(row["term"]), escape_csv_cell(row["session"]),
             *[row["scores"].get(subject, "") for subject in sheet["subjects"]],
             row["total"], row["average"],
             row["position"] if row["position"] is not None else "",
