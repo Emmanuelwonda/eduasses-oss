@@ -1,0 +1,18 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Class mastery - EduAssess{% endblock %}
+{% block content %}
+<h1>Class mastery heatmap</h1>
+<p>Percentages appear only with at least {{ min_evidence }} linked evidence items; otherwise the cell says insufficient evidence with its count. Denominators (marks earned/possible) are shown in each cell.</p>
+<form method="get" action="">
+<label>Class <select name="class_id"><option value="">Choose</option>{% for c in classes %}<option value="{{ c.pk }}" {% if school_class and c.pk == school_class.pk %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+<label>Subject <select name="subject_id"><option value="">All</option>{% for s in subjects %}<option value="{{ s.pk }}">{{ s.name }}</option>{% endfor %}</select></label>
+<button type="submit">Show</button></form>
+{% if school_class %}
+{% if rows %}<table><caption>Mastery for {{ school_class }}</caption>
+<tr><th scope="col">Student</th>{% for o in objectives %}<th scope="col">{{ o.subject.name }} {{ o.code }}</th>{% endfor %}</tr>
+{% for row in rows %}<tr><td><a href="{% url 'eduassess:student_mastery' row.student.pk %}">{{ row.student.full_name }}</a></td>
+{% for cell in row.cells %}<td>{% if cell.result.percent is not None %}{{ cell.result.percent }}% ({{ cell.result.status }})<br><small>{{ cell.result.evidence_count }} evidence, {{ cell.result.earned }}/{{ cell.result.possible }}</small>{% else %}Insufficient evidence<br><small>{{ cell.result.evidence_count }}/{{ cell.result.min_evidence }}, {{ cell.result.earned }}/{{ cell.result.possible }}</small>{% endif %}</td>{% endfor %}
+</tr>{% endfor %}</table>
+{% else %}<p>No active students in this class.</p>{% endif %}
+{% endif %}
+{% endblock %}

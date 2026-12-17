@@ -1,0 +1,15 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Assignments - {{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Assignments{% if student.school_class %} - {{ student.school_class }}{% endif %}</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back to {{ student.full_name }}</a></p>
+{% if rows %}<table><caption>Assignments for {{ student.full_name }}</caption>
+<tr><th scope="col">Title</th><th scope="col">Subject</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Grade</th><th scope="col">Feedback</th></tr>
+{% for row in rows %}<tr><td>{{ row.assignment.title }}{% if row.assignment.instructions %}<br><small>{{ row.assignment.instructions|linebreaksbr }}</small>{% endif %}</td>
+<td>{{ row.assignment.subject.name }}</td><td>{{ row.assignment.due_at }}</td>
+<td>{% if row.submission %}{{ row.submission.get_status_display }}{% if row.submission.is_late %} (late){% endif %}{% else %}Not submitted{% endif %}</td>
+<td>{% if row.submission and row.submission.grade_score is not None %}{{ row.submission.grade_score }}/{{ row.assignment.max_marks }}{% else %}-{% endif %}</td>
+<td>{% if row.submission %}{{ row.submission.feedback }}{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p>No assignments published for this class yet.</p>{% endif %}
+{% endblock %}

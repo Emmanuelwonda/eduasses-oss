@@ -37,5 +37,8 @@
   <li><a href="{% url 'eduassess:portal_transcript' student.pk %}">Transcript</a></li>
   <li><a href="{% url 'eduassess:portal_attendance' student.pk %}">Attendance</a></li>
   <li><a href="{% url 'eduassess:portal_timetable' student.pk %}">Exam timetable</a></li>
+  <li><a href="{% url 'eduassess:portal_assignments' student.pk %}">Assignments</a></li>
+  <li><a href="{% url 'eduassess:portal_mastery' student.pk %}">Learning mastery</a></li>
+  <li><a href="{% url 'eduassess:portal_meetings' student.pk %}">Parent-teacher meetings</a></li>
 </ul>
 {% endblock %}

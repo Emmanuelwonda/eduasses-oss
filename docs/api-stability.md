@@ -577,3 +577,41 @@ are **added** to the stable surface from 1.5.0:
   `quiz_questions` and `quiz_attempts` (older backups without
   them still restore unchanged; quiz access-code hashes are
   excluded from backups, like other secrets).
+
+## Additions in 1.8.0 (additive)
+
+1.8.0 is a minor release: everything frozen above and the
+1.1.0-1.7.0 additions are unchanged, and the following are
+**added** to the stable surface from 1.8.0:
+
+- Core modules `eduassess.rubrics` (`Rubric`, `RubricCriterion`,
+  `RubricLevel`, `CriterionGrade`, `RubricGrade`,
+  `validate_rubric`, `rubric_from_dicts`, `rubric_to_dicts`,
+  `parse_rubric_spec`, `grade_rubric`, `render_rubric_html`),
+  `eduassess.mastery` (`DEFAULT_MIN_EVIDENCE`,
+  `MASTERY_STATUSES`, `Evidence`, `MasteryResult`,
+  `compute_mastery`) and `eduassess.assignments`
+  (`submission_is_late`, `scale_to_max`), pure and
+  zero-dependency, exported from `eduassess.__all__`. Rubric
+  grading requires a known level for every criterion; mastery
+  below the minimum-evidence rule returns
+  `insufficient_evidence` with `percent=None`, never an invented
+  percentage.
+- Django `Rubric`, `LearningObjective`, `Assignment`,
+  `AssignmentSubmission`, `MeetingEvent`, `MeetingSlot` and
+  `MeetingBooking` models (migration `0016`, including objective
+  links on `Question`/`Score`). Pages `assignments/` (+ detail,
+  `submissions/<id>/apply-component/`), the public
+  one-student-code page `assignment-submit/<code>/`, `rubrics/`
+  (+ `<pk>/print/`), `objectives/` (+ `mastery/` heatmap,
+  `student/<pk>/`), `meetings/` (+ `<pk>/` roster), guardian
+  portal `portal/students/<pk>/assignments|mastery|meetings/`
+  (own child only) and signed-link
+  `guardian/<token>/assignments/`. Applying an assignment grade
+  to a CA component is explicit and audited; meeting booking is
+  clash-proof via conditional unique constraints.
+- Additive backup sections `rubrics`, `learning_objectives`,
+  `assignments`, `assignment_submissions`, `meeting_events`,
+  `meeting_slots` and `meeting_bookings` (older backups without
+  them still restore unchanged; submission access-code hashes
+  are excluded from backups, like other secrets).

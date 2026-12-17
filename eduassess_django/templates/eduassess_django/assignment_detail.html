@@ -1,0 +1,47 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}{{ assignment.title }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{{ assignment.title }}</h1>
+<p>{{ assignment.school_class }} &middot; {{ assignment.subject.name }} &middot; due {{ assignment.due_at }} &middot; max {{ assignment.max_marks }} marks{% if assignment.rubric %} &middot; rubric: {{ assignment.rubric.title }}{% endif %}{% if assignment.component %} &middot; component: {{ assignment.component.name }}{% endif %}</p>
+{% if assignment.instructions %}<p>{{ assignment.instructions|linebreaksbr }}</p>{% endif %}
+{% if issued_codes %}<h2>Submission codes (shown once)</h2>
+<table><caption>New submission codes</caption><tr><th scope="col">Student</th><th scope="col">Code</th></tr>
+{% for student, code in issued_codes %}<tr><td>{{ student.full_name }} ({{ student.student_id }})</td><td><code>{{ code }}</code></td></tr>{% endfor %}</table>{% endif %}
+<h2>Issue submission codes</h2>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="issue_codes">
+<button type="submit">Issue codes for whole class</button></form>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="issue_code">
+<label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }}</option>{% endfor %}</select></label>
+<button type="submit">Issue / reissue code</button></form>
+<h2>Record paper submission</h2>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="record_paper">
+<p><label>Student <select name="student_id">{% for s in students %}<option value="{{ s.pk }}">{{ s.full_name }}</option>{% endfor %}</select></label>
+<label>Submitted at <input type="datetime-local" name="submitted_at"></label></p>
+<p><label>Notes / text<br><textarea name="submission_text" rows="3"></textarea></label></p>
+<button type="submit">Record paper submission</button></form>
+<h2>Submissions</h2>
+{% if submissions %}<table><caption>Submissions</caption>
+<tr><th scope="col">Student</th><th scope="col">Status</th><th scope="col">Submitted</th><th scope="col">Late</th><th scope="col">Grade</th><th scope="col">Feedback</th><th scope="col">Grade / apply</th></tr>
+{% for sub in submissions %}<tr>
+<td>{{ sub.student.full_name }} ({{ sub.student.student_id }})</td><td>{{ sub.get_status_display }}</td>
+<td>{{ sub.submitted_at|default:"-" }}</td><td>{{ sub.is_late|yesno:"Late,On time" }}</td>
+<td>{% if sub.grade_score is not None %}{{ sub.grade_score }}/{{ assignment.max_marks }}{% else %}-{% endif %}</td>
+<td>{{ sub.feedback }}</td>
+<td>{% if sub.submission_text %}<p>{{ sub.submission_text|linebreaksbr }}</p>{% endif %}
+{% if sub.status != "issued" %}
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="grade">
+<input type="hidden" name="submission_id" value="{{ sub.pk }}">
+{% for criterion in rubric_criteria %}<p><label>{{ criterion.name }} (weight {{ criterion.weight }})
+<select name="rubric_{{ criterion.name }}"><option value="">Select level</option>
+{% for level in criterion.levels %}<option value="{{ level.label }}">{{ level.label }} ({{ level.points }} pts){% if level.descriptor %} - {{ level.descriptor }}{% endif %}</option>{% endfor %}
+</select></label></p>{% endfor %}
+<p><label>Grade (if no rubric) <input type="number" step="any" name="grade_score" value="{{ sub.grade_score|default:'' }}"></label></p>
+<p><label>Feedback<br><textarea name="feedback" rows="2">{{ sub.feedback }}</textarea></label></p>
+<button type="submit">Save grade</button></form>
+{% if assignment.component and sub.status == "graded" and not sub.component_applied_at %}
+<form method="post" action="{% url 'eduassess:assignment_apply' assignment.pk sub.pk %}">{% csrf_token %}
+<button type="submit">Apply to {{ assignment.component.name }}</button></form>
+{% elif sub.component_applied_at %}<p>Applied to component {{ sub.component_applied_at }}.</p>{% endif %}
+{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p>No submissions yet. Issue codes or record paper submissions.</p>{% endif %}
+{% endblock %}

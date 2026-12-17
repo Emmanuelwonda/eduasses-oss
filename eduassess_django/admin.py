@@ -7,12 +7,14 @@ audit log is read-only so its history cannot be rewritten casually.
 from django.contrib import admin
 
 from .models import (
-    Announcement, ApiKey, AssessmentComponent, Attendance, ExamSlot,
+    Announcement, ApiKey, AssessmentComponent, Assignment,
+    AssignmentSubmission, Attendance, ExamSlot,
     AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
     DomainRating, GuardianAccessLink, GuardianProfile,
+    LearningObjective, MeetingBooking, MeetingEvent, MeetingSlot,
     ModerationRecord, NotificationOutbox, PromotionDecision,
     PromotionRecord, Question, Quiz, QuizAttempt, QuizQuestion,
-    Remark, ReportRelease, SchoolClass,
+    Remark, ReportRelease, Rubric, SchoolClass,
     SchoolSettings, Score, Student, StudentSubjectRegistration,
     Subject, TeacherAssignment,
 )
@@ -504,6 +506,102 @@ class QuizAttemptAdmin(admin.ModelAdmin):
         "created_at", "updated_at",
     )
     ordering = ("quiz", "student__full_name", "id")
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(Rubric)
+class RubricAdmin(admin.ModelAdmin):
+    # Rubrics (v1.8); staff normally use the builder page, which
+    # parses the core line format. clean() runs core validation.
+    list_display = ("title", "subject", "updated_at")
+    list_filter = ("subject",)
+    search_fields = ("title", "subject__name")
+    autocomplete_fields = ("subject", "created_by")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(LearningObjective)
+class LearningObjectiveAdmin(admin.ModelAdmin):
+    list_display = ("subject", "code", "title", "sort_order",
+                    "is_active")
+    list_filter = ("subject", "is_active")
+    search_fields = ("code", "title", "subject__name")
+    autocomplete_fields = ("subject",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(Assignment)
+class AssignmentAdmin(admin.ModelAdmin):
+    list_display = ("title", "school_class", "subject", "due_at",
+                    "max_marks", "is_published")
+    list_filter = ("session", "term", "subject", "is_published")
+    search_fields = ("title", "subject__name", "school_class__name")
+    autocomplete_fields = (
+        "school_class", "subject", "component", "rubric",
+        "created_by",
+    )
+    filter_horizontal = ("objectives",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(AssignmentSubmission)
+class AssignmentSubmissionAdmin(admin.ModelAdmin):
+    # Code hashes are read-only and raw codes never exist here;
+    # grading goes through the assignment page so it stays audited.
+    list_display = ("student", "assignment", "status", "source",
+                    "is_late", "grade_score", "submitted_at")
+    list_filter = ("status", "source", "is_late")
+    search_fields = (
+        "student__student_id", "student__full_name",
+        "assignment__title",
+    )
+    autocomplete_fields = (
+        "assignment", "student", "graded_by",
+        "component_applied_by", "issued_by",
+    )
+    readonly_fields = (
+        "access_code_hash", "submitted_at", "is_late", "graded_at",
+        "component_applied_at", "created_at", "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(MeetingEvent)
+class MeetingEventAdmin(admin.ModelAdmin):
+    list_display = ("title", "school_class", "session", "term",
+                    "is_published")
+    list_filter = ("session", "term", "is_published")
+    search_fields = ("title", "school_class__name")
+    autocomplete_fields = ("school_class", "created_by")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(MeetingSlot)
+class MeetingSlotAdmin(admin.ModelAdmin):
+    list_display = ("event", "starts_at", "ends_at", "teacher_label",
+                    "location")
+    list_filter = ("event",)
+    search_fields = ("event__title", "teacher_label", "location")
+    autocomplete_fields = ("event",)
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(MeetingBooking)
+class MeetingBookingAdmin(admin.ModelAdmin):
+    # Bookings/cancellations go through portal/staff pages so they
+    # stay audited; conditional unique constraints prevent clashes.
+    list_display = ("student", "event", "slot", "status",
+                    "cancelled_at", "cancelled_by_label")
+    list_filter = ("status", "event")
+    search_fields = (
+        "student__student_id", "student__full_name", "event__title",
+    )
+    autocomplete_fields = ("slot", "event", "student", "guardian")
+    readonly_fields = ("created_at", "updated_at")
 
     def has_add_permission(self, request):
         return False

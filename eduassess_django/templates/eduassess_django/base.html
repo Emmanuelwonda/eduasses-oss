@@ -65,6 +65,11 @@
     <a href="{% url 'eduassess:question_bank' %}">{% trans "Question bank" %}</a>
     <a href="{% url 'eduassess:quiz_list' %}">{% trans "Quizzes" %}</a>
     <a href="{% url 'eduassess:sms_results' %}">{% trans "Result SMS" %}</a>
+    <a href="{% url 'eduassess:assignments' %}">{% trans "Assignments" %}</a>
+    <a href="{% url 'eduassess:rubrics' %}">{% trans "Rubrics" %}</a>
+    <a href="{% url 'eduassess:objectives' %}">{% trans "Learning objectives" %}</a>
+    <a href="{% url 'eduassess:mastery' %}">{% trans "Mastery" %}</a>
+    <a href="{% url 'eduassess:meetings' %}">{% trans "Meetings" %}</a>
     {% endif %}
     {% if user.eduassess_guardian_profile %}
     <a href="{% url 'eduassess:portal_home' %}">{% trans "My children" %}</a>

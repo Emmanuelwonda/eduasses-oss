@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.7.0 builds additively on the v1.0.0
+> **Honest status:** v1.8.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,35 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.8.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Assignments / homework** — staff `assignments/` per class and
+  subject; students submit text with a one-student code
+  (`assignment-submit/<code>/`, hash only stored) or staff record
+  paper submissions. Lateness is computed server-side, grading is
+  by score and/or rubric with feedback, and applying a grade to a
+  CA component is explicit and audited. Guardians see their own
+  child's class assignments in the portal; signed links list them
+  too.
+- **Rubrics** — criteria x levels with weights (`rubrics/` builder
+  + printable sheet); weighted totals normalise each criterion by
+  its own maximum, and per-criterion selections are stored with
+  the grade.
+- **Learning objectives & mastery** — objectives per subject
+  (`objectives/`) linked to questions/assignments/scores; mastery
+  shows denominators and stays "insufficient evidence" below the
+  minimum-evidence rule instead of inventing a percentage. Class
+  heatmap, student view, guardian own-child view.
+- **Parent-teacher meetings** — staff publish events/slots
+  (`meetings/` + printable roster); guardians book one slot per
+  child per event from the portal, clash-proof at the database
+  level, cancellation by either side audited. No external
+  calendar.
+- Details: [docs/assignments-rubrics-mastery-meetings.md](docs/assignments-rubrics-mastery-meetings.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.7.0
 

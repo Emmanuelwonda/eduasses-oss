@@ -3532,6 +3532,8 @@ BACKUP_EXCLUDED = [
     "guardian_access_links (token hashes are never exported)",
     "quiz_attempt access-code hashes (never exported; attempt "
     "codes must be reissued after a restore)",
+    "assignment_submission access-code hashes (never exported; "
+    "submission codes must be reissued after a restore)",
     "notification_outbox (recipients and message bodies are not exported)",
     "user accounts and passwords (usernames only, for teacher "
     "assignments and guardian profiles; restore re-links to existing "
@@ -3579,6 +3581,16 @@ BACKUP_SECTIONS = (
     # codes never work after a restore and must be reissued. Old
     # backups without these sections still restore unchanged.
     "questions", "quizzes", "quiz_questions", "quiz_attempts",
+    # v1.8 rubrics, learning objectives (objective links ride
+    # additively inside questions/scores/assignments records),
+    # assignments + submissions (code hashes excluded; restored
+    # submissions have no code until staff reissue), meeting
+    # events/slots/bookings (guardian by username, re-linked only
+    # to existing profiles). Old backups without these sections
+    # still restore unchanged.
+    "rubrics", "learning_objectives", "assignments",
+    "assignment_submissions", "meeting_events", "meeting_slots",
+    "meeting_bookings",
     "school_settings", "audit",
 )
 
@@ -3599,14 +3611,22 @@ def export_backup(include_audit: bool = True) -> dict:
     from eduassess import __version__ as app_version
 
     from .models import (
-        Announcement, AssessmentComponent, Attendance,
+        Announcement, AssessmentComponent, Assignment,
+        AssignmentSubmission, Attendance,
         AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-        DomainRating, ExamSlot, GuardianProfile, ModerationRecord,
+        DomainRating, ExamSlot, GuardianProfile, LearningObjective,
+        MeetingBooking, MeetingEvent, MeetingSlot, ModerationRecord,
         PromotionDecision, PromotionRecord, Question, Quiz,
-        QuizAttempt, QuizQuestion, Remark, ReportRelease,
+        QuizAttempt, QuizQuestion, Remark, ReportRelease, Rubric,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
+
+    def _objective_refs(row):
+        return [
+            {"subject_name": item.subject.name, "code": item.code}
+            for item in row.objectives.select_related("subject")
+        ]
 
     settings_row = SchoolSettings.objects.order_by("pk").first()
     data = {
@@ -3647,6 +3667,8 @@ def export_backup(include_audit: bool = True) -> dict:
                 "exam_score": row.exam_score,
                 "ca_max": row.ca_max,
                 "exam_max": row.exam_max,
+                # v1.8 additive: learning-objective links.
+                "objectives": _objective_refs(row),
             }
             for row in Score.objects.select_related("student", "subject")
         ],
@@ -3949,6 +3971,8 @@ def export_backup(include_audit: bool = True) -> dict:
                 "explanation": row.explanation,
                 "marks": row.marks,
                 "is_active": row.is_active,
+                # v1.8 additive: learning-objective links.
+                "objectives": _objective_refs(row),
             }
             for row in Question.objects.select_related("subject")
         ],
@@ -4024,6 +4048,173 @@ def export_backup(include_audit: bool = True) -> dict:
             for row in QuizAttempt.objects.select_related(
                 "quiz", "quiz__subject", "student"
             ).order_by("quiz", "student__full_name", "id")
+        ],
+        # v1.8: submission code hashes excluded (reissue after
+        # restore); meeting guardian by username only.
+        "rubrics": [
+            {
+                "title": row.title,
+                "subject_name": (
+                    row.subject.name if row.subject_id else ""
+                ),
+                "criteria": list(row.criteria or []),
+            }
+            for row in Rubric.objects.select_related("subject")
+        ],
+        "learning_objectives": [
+            {
+                "subject_name": row.subject.name,
+                "code": row.code,
+                "title": row.title,
+                "description": row.description,
+                "sort_order": row.sort_order,
+                "is_active": row.is_active,
+            }
+            for row in LearningObjective.objects.select_related(
+                "subject"
+            )
+        ],
+        "assignments": [
+            {
+                "title": row.title,
+                "class_name": row.school_class.name,
+                "class_academic_year": (
+                    row.school_class.academic_year
+                ),
+                "subject_name": row.subject.name,
+                "instructions": row.instructions,
+                "due_at": _iso_or_none(row.due_at),
+                "term": row.term,
+                "session": row.session,
+                "max_marks": row.max_marks,
+                "is_published": row.is_published,
+                "component_name": (
+                    row.component.name if row.component_id else ""
+                ),
+                "rubric_title": (
+                    row.rubric.title if row.rubric_id else ""
+                ),
+                "rubric_subject_name": (
+                    row.rubric.subject.name
+                    if row.rubric_id and row.rubric.subject_id
+                    else ""
+                ),
+                "objectives": _objective_refs(row),
+            }
+            for row in Assignment.objects.select_related(
+                "school_class", "subject", "component",
+                "rubric", "rubric__subject",
+            )
+        ],
+        "assignment_submissions": [
+            {
+                "assignment_title": row.assignment.title,
+                "assignment_class_name": (
+                    row.assignment.school_class.name
+                ),
+                "assignment_class_academic_year": (
+                    row.assignment.school_class.academic_year
+                ),
+                "assignment_subject_name": (
+                    row.assignment.subject.name
+                ),
+                "assignment_term": row.assignment.term,
+                "assignment_session": row.assignment.session,
+                "assignment_due_at": _iso_or_none(
+                    row.assignment.due_at
+                ),
+                "student_id": row.student.student_id,
+                "status": row.status,
+                "source": row.source,
+                "submission_text": row.submission_text,
+                "submitted_at": _iso_or_none(row.submitted_at),
+                "is_late": row.is_late,
+                "grade_score": row.grade_score,
+                "feedback": row.feedback,
+                "rubric_selections": dict(
+                    row.rubric_selections or {}
+                ),
+                "graded_at": _iso_or_none(row.graded_at),
+                "component_applied_at": _iso_or_none(
+                    row.component_applied_at
+                ),
+            }
+            for row in AssignmentSubmission.objects.select_related(
+                "assignment", "assignment__school_class",
+                "assignment__subject", "student",
+            )
+        ],
+        "meeting_events": [
+            {
+                "title": row.title,
+                "description": row.description,
+                "class_name": (
+                    row.school_class.name if row.school_class_id
+                    else ""
+                ),
+                "class_academic_year": (
+                    row.school_class.academic_year
+                    if row.school_class_id else ""
+                ),
+                "term": row.term,
+                "session": row.session,
+                "is_published": row.is_published,
+            }
+            for row in MeetingEvent.objects.select_related(
+                "school_class"
+            )
+        ],
+        "meeting_slots": [
+            {
+                "event_title": row.event.title,
+                "event_class_name": (
+                    row.event.school_class.name
+                    if row.event.school_class_id else ""
+                ),
+                "event_class_academic_year": (
+                    row.event.school_class.academic_year
+                    if row.event.school_class_id else ""
+                ),
+                "event_term": row.event.term,
+                "event_session": row.event.session,
+                "starts_at": _iso_or_none(row.starts_at),
+                "ends_at": _iso_or_none(row.ends_at),
+                "location": row.location,
+                "teacher_label": row.teacher_label,
+            }
+            for row in MeetingSlot.objects.select_related(
+                "event", "event__school_class"
+            )
+        ],
+        "meeting_bookings": [
+            {
+                "event_title": row.event.title,
+                "event_class_name": (
+                    row.event.school_class.name
+                    if row.event.school_class_id else ""
+                ),
+                "event_class_academic_year": (
+                    row.event.school_class.academic_year
+                    if row.event.school_class_id else ""
+                ),
+                "event_term": row.event.term,
+                "event_session": row.event.session,
+                "slot_starts_at": _iso_or_none(row.slot.starts_at),
+                "slot_teacher_label": row.slot.teacher_label,
+                "student_id": row.student.student_id,
+                "guardian_username": (
+                    row.guardian.user.username
+                    if row.guardian_id else ""
+                ),
+                "status": row.status,
+                "cancelled_at": _iso_or_none(row.cancelled_at),
+                "cancelled_by_label": row.cancelled_by_label,
+                "created_at": _iso_or_none(row.created_at),
+            }
+            for row in MeetingBooking.objects.select_related(
+                "event", "event__school_class", "slot", "student",
+                "guardian", "guardian__user",
+            )
         ],
         "audit": [
             {
@@ -4130,11 +4321,13 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from django.db import transaction
 
     from .models import (
-        Announcement, AssessmentComponent, Attendance,
+        Announcement, AssessmentComponent, Assignment,
+        AssignmentSubmission, Attendance,
         AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-        DomainRating, ExamSlot, GuardianProfile, ModerationRecord,
+        DomainRating, ExamSlot, GuardianProfile, LearningObjective,
+        MeetingBooking, MeetingEvent, MeetingSlot, ModerationRecord,
         PromotionDecision, PromotionRecord, Question, Quiz,
-        QuizAttempt, QuizQuestion, Remark, ReportRelease,
+        QuizAttempt, QuizQuestion, Remark, ReportRelease, Rubric,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
@@ -4338,6 +4531,83 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 "quiz__title", "quiz__subject__name", "quiz__term",
                 "quiz__session", "student__student_id",
                 "submitted_at", "created_at",
+            )
+        },
+        "rubrics": {
+            (title, subject or "")
+            for title, subject in Rubric.objects.values_list(
+                "title", "subject__name"
+            )
+        },
+        "learning_objectives": {
+            (subject, code)
+            for subject, code in LearningObjective.objects.values_list(
+                "subject__name", "code"
+            )
+        },
+        "assignments": {
+            (title, class_name, year, subject, term, session,
+             _iso_or_none(due_at))
+            for (title, class_name, year, subject, term, session,
+                 due_at) in Assignment.objects.values_list(
+                "title", "school_class__name",
+                "school_class__academic_year", "subject__name",
+                "term", "session", "due_at",
+            )
+        },
+        "assignment_submissions": {
+            (
+                (title, class_name, year, subject, term, session,
+                 _iso_or_none(due_at)),
+                student_id,
+            )
+            for (title, class_name, year, subject, term, session,
+                 due_at, student_id) in
+            AssignmentSubmission.objects.values_list(
+                "assignment__title",
+                "assignment__school_class__name",
+                "assignment__school_class__academic_year",
+                "assignment__subject__name", "assignment__term",
+                "assignment__session", "assignment__due_at",
+                "student__student_id",
+            )
+        },
+        "meeting_events": {
+            (title, class_name or "", year or "", term, session)
+            for title, class_name, year, term, session in
+            MeetingEvent.objects.values_list(
+                "title", "school_class__name",
+                "school_class__academic_year", "term", "session",
+            )
+        },
+        "meeting_slots": {
+            (
+                (title, class_name or "", year or "", term, session),
+                _iso_or_none(starts_at), teacher,
+            )
+            for (title, class_name, year, term, session,
+                 starts_at, teacher) in
+            MeetingSlot.objects.values_list(
+                "event__title", "event__school_class__name",
+                "event__school_class__academic_year",
+                "event__term", "event__session", "starts_at",
+                "teacher_label",
+            )
+        },
+        "meeting_bookings": {
+            (
+                (title, class_name or "", year or "", term, session),
+                _iso_or_none(starts_at), teacher, student_id,
+                status, _iso_or_none(created),
+            )
+            for (title, class_name, year, term, session,
+                 starts_at, teacher, student_id, status, created) in
+            MeetingBooking.objects.values_list(
+                "event__title", "event__school_class__name",
+                "event__school_class__academic_year",
+                "event__term", "event__session",
+                "slot__starts_at", "slot__teacher_label",
+                "student__student_id", "status", "created_at",
             )
         },
         "audit": {
@@ -5794,6 +6064,571 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                     row.created_at != created_at
                 ):
                     QuizAttempt.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
+        # -- v1.8 rubrics/objectives/assignments/meetings -----------
+        # Absent in old backups. Submission code hashes are never
+        # in the backup: restored submissions have no code until
+        # staff reissue one. Meeting guardians re-link by username
+        # only to existing profiles.
+        from eduassess.rubrics import (
+            rubric_from_dicts as _rubric_from_dicts,
+        )
+
+        def _objective_keys(record):
+            refs = record.get("objectives") or []
+            if not isinstance(refs, list):
+                raise ValueError("objectives must be a list")
+            keys = []
+            for ref in refs:
+                if not isinstance(ref, Mapping):
+                    raise ValueError("objective refs must be objects")
+                keys.append((
+                    _backup_str(ref, "subject_name"),
+                    _backup_str(ref, "code"),
+                ))
+            return keys
+
+        def _apply_objective_links(row, keys):
+            objectives = [
+                LearningObjective.objects.filter(
+                    subject__name=subject_name, code=code
+                ).first()
+                for subject_name, code in keys
+            ]
+            row.objectives.set(
+                [item for item in objectives if item is not None]
+            )
+
+        for index, record in enumerate(records("rubrics")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                title = _backup_str(record, "title")
+                if not title:
+                    raise ValueError("title must not be empty")
+                subject_name = _backup_str(record, "subject_name")
+                if subject_name and (
+                    subject_name not in known["subjects"]
+                ):
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                criteria = record.get("criteria") or []
+                _rubric_from_dicts(title, criteria)
+            except ValueError as exc:
+                report["errors"].append(f"rubrics[{index}]: {exc}")
+                continue
+            note("rubrics", (title, subject_name), dict(record), index)
+            if not dry_run:
+                row = Rubric.objects.filter(
+                    title=title,
+                    subject__name=subject_name or None,
+                ).first() if subject_name else Rubric.objects.filter(
+                    title=title, subject__isnull=True
+                ).first()
+                if row is None:
+                    row = Rubric(title=title)
+                row.subject = (
+                    Subject.objects.get(name=subject_name)
+                    if subject_name else None
+                )
+                row.criteria = criteria
+                row.save()
+        for index, record in enumerate(records("learning_objectives")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                subject_name = _backup_str(record, "subject_name")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                code = _backup_str(record, "code")
+                title = _backup_str(record, "title")
+                if not code or not title:
+                    raise ValueError("code and title are required")
+                description = _raw_text(record, "description")
+                sort_order = record.get("sort_order", 0)
+                if isinstance(sort_order, bool) or not isinstance(
+                    sort_order, int
+                ):
+                    raise ValueError("sort_order must be a whole number")
+                is_active = record.get("is_active", True)
+                if not isinstance(is_active, bool):
+                    raise ValueError("is_active must be true or false")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"learning_objectives[{index}]: {exc}"
+                )
+                continue
+            note(
+                "learning_objectives", (subject_name, code),
+                dict(record), index,
+            )
+            if not dry_run:
+                LearningObjective.objects.update_or_create(
+                    subject=Subject.objects.get(name=subject_name),
+                    code=code,
+                    defaults={
+                        "title": title,
+                        "description": description,
+                        "sort_order": sort_order,
+                        "is_active": is_active,
+                    },
+                )
+        # Objective links riding inside questions/scores records.
+        if not dry_run:
+            for record in records("questions"):
+                if not isinstance(record, Mapping):
+                    continue
+                try:
+                    keys = _objective_keys(record)
+                except ValueError:
+                    continue
+                if not keys:
+                    continue
+                row = Question.objects.filter(
+                    subject__name=_backup_str(record, "subject_name"),
+                    topic=_backup_str(record, "topic"),
+                    text=_raw_text(record, "text"),
+                ).first()
+                if row is not None:
+                    _apply_objective_links(row, keys)
+            for record in records("scores"):
+                if not isinstance(record, Mapping):
+                    continue
+                try:
+                    keys = _objective_keys(record)
+                except ValueError:
+                    continue
+                if not keys:
+                    continue
+                row = Score.objects.filter(
+                    student__student_id=_backup_str(
+                        record, "student_id"
+                    ),
+                    subject__name=_backup_str(record, "subject"),
+                    term=normalise_term(
+                        _backup_str(record, "term") or None
+                    ),
+                    session=_backup_str(record, "session"),
+                ).first()
+                if row is not None:
+                    _apply_objective_links(row, keys)
+
+        def _assignment_key(record, prefix=""):
+            return (
+                _backup_str(record, f"{prefix}title"),
+                _backup_str(record, f"{prefix}class_name"),
+                _backup_str(record, f"{prefix}class_academic_year"),
+                _backup_str(record, f"{prefix}subject_name"),
+                normalise_term(
+                    _backup_str(record, f"{prefix}term") or None
+                ),
+                _backup_str(record, f"{prefix}session"),
+                _iso_or_none(_parse_backup_datetime(
+                    record.get(f"{prefix}due_at")
+                )),
+            )
+
+        def _assignment_row(key):
+            return Assignment.objects.filter(
+                title=key[0], school_class__name=key[1],
+                school_class__academic_year=key[2],
+                subject__name=key[3], term=key[4], session=key[5],
+                due_at=_parse_backup_datetime(key[6]),
+            ).first()
+
+        for index, record in enumerate(records("assignments")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                key = _assignment_key(record)
+                title, class_name, class_year, subject_name = key[:4]
+                if not title:
+                    raise ValueError("title must not be empty")
+                if (class_name, class_year) not in known["classes"]:
+                    raise ValueError(f"unknown class {class_name!r}")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                if key[6] is None:
+                    raise ValueError("due_at must be a datetime")
+                max_marks = record.get("max_marks")
+                if not _is_number(max_marks) or max_marks <= 0:
+                    raise ValueError("max_marks must be positive")
+                is_published = record.get("is_published", True)
+                if not isinstance(is_published, bool):
+                    raise ValueError(
+                        "is_published must be true or false"
+                    )
+                component_name = _backup_str(record, "component_name")
+                if component_name and (
+                    component_name
+                    not in known["assessment_components"]
+                ):
+                    raise ValueError(
+                        f"unknown component {component_name!r}"
+                    )
+                rubric_title = _backup_str(record, "rubric_title")
+                rubric_subject = _backup_str(
+                    record, "rubric_subject_name"
+                )
+                if rubric_title and (
+                    (rubric_title, rubric_subject)
+                    not in known["rubrics"]
+                ):
+                    raise ValueError(
+                        f"unknown rubric {rubric_title!r}"
+                    )
+                instructions = _raw_text(record, "instructions")
+                objective_keys = _objective_keys(record)
+            except ValueError as exc:
+                report["errors"].append(
+                    f"assignments[{index}]: {exc}"
+                )
+                continue
+            note("assignments", key, dict(record), index)
+            if not dry_run:
+                row = _assignment_row(key)
+                if row is None:
+                    row = Assignment(
+                        title=title,
+                        school_class=SchoolClass.objects.get(
+                            name=class_name,
+                            academic_year=class_year,
+                        ),
+                        subject=Subject.objects.get(
+                            name=subject_name
+                        ),
+                        term=key[4], session=key[5],
+                        due_at=_parse_backup_datetime(key[6]),
+                    )
+                row.instructions = instructions
+                row.max_marks = float(max_marks)
+                row.is_published = is_published
+                row.component = (
+                    AssessmentComponent.objects.get(
+                        name=component_name
+                    ) if component_name else None
+                )
+                row.rubric = (
+                    Rubric.objects.filter(
+                        title=rubric_title,
+                        subject__name=rubric_subject or None,
+                    ).first() if rubric_title and rubric_subject
+                    else Rubric.objects.filter(
+                        title=rubric_title, subject__isnull=True
+                    ).first() if rubric_title else None
+                )
+                row.save()
+                _apply_objective_links(row, objective_keys)
+        for index, record in enumerate(
+            records("assignment_submissions")
+        ):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                key = _assignment_key(record, prefix="assignment_")
+                if key not in known["assignments"]:
+                    raise ValueError(
+                        f"unknown assignment {key[0]!r}"
+                    )
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                status = _backup_str(record, "status")
+                if status not in ("issued", "submitted", "graded"):
+                    raise ValueError(f"unknown status {status!r}")
+                source = _backup_str(record, "source") or "paper"
+                if source not in ("code", "paper"):
+                    raise ValueError(f"unknown source {source!r}")
+                grade_score = record.get("grade_score")
+                if grade_score is not None and (
+                    not _is_number(grade_score) or grade_score < 0
+                ):
+                    raise ValueError(
+                        "grade_score must be a number >= 0 or null"
+                    )
+                selections = record.get("rubric_selections") or {}
+                if not isinstance(selections, Mapping) or not all(
+                    isinstance(value, str)
+                    for value in selections.values()
+                ):
+                    raise ValueError(
+                        "rubric_selections must be an object of "
+                        "level labels"
+                    )
+                is_late = record.get("is_late", False)
+                if not isinstance(is_late, bool):
+                    raise ValueError("is_late must be true or false")
+                submission_text = _raw_text(
+                    record, "submission_text"
+                )
+                feedback = _raw_text(record, "feedback")
+                submitted_at = _parse_backup_datetime(
+                    record.get("submitted_at")
+                )
+                graded_at = _parse_backup_datetime(
+                    record.get("graded_at")
+                )
+                component_applied_at = _parse_backup_datetime(
+                    record.get("component_applied_at")
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"assignment_submissions[{index}]: {exc}"
+                )
+                continue
+            note(
+                "assignment_submissions", (key, student_id),
+                dict(record), index,
+            )
+            if not dry_run:
+                assignment_row = _assignment_row(key)
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                row, _created = (
+                    AssignmentSubmission.objects.get_or_create(
+                        assignment=assignment_row,
+                        student=student_row,
+                    )
+                )
+                row.status = status
+                row.source = source
+                row.submission_text = submission_text
+                row.submitted_at = submitted_at
+                row.is_late = is_late
+                row.grade_score = (
+                    float(grade_score)
+                    if grade_score is not None else None
+                )
+                row.feedback = feedback
+                row.rubric_selections = {
+                    str(k): v for k, v in selections.items()
+                }
+                row.graded_at = graded_at
+                row.component_applied_at = component_applied_at
+                # No code hash in the backup: restored submissions
+                # have no working code until staff reissue one.
+                if _created:
+                    row.access_code_hash = None
+                row.save()
+
+        def _event_key(record, prefix="event_"):
+            return (
+                _backup_str(record, f"{prefix}title"),
+                _backup_str(record, f"{prefix}class_name"),
+                _backup_str(record, f"{prefix}class_academic_year"),
+                normalise_term(
+                    _backup_str(record, f"{prefix}term") or None
+                ),
+                _backup_str(record, f"{prefix}session"),
+            )
+
+        def _event_row(key):
+            qs = MeetingEvent.objects.filter(
+                title=key[0], term=key[3], session=key[4],
+            )
+            if key[1]:
+                qs = qs.filter(
+                    school_class__name=key[1],
+                    school_class__academic_year=key[2],
+                )
+            else:
+                qs = qs.filter(school_class__isnull=True)
+            return qs.first()
+
+        for index, record in enumerate(records("meeting_events")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                key = (
+                    _backup_str(record, "title"),
+                    _backup_str(record, "class_name"),
+                    _backup_str(record, "class_academic_year"),
+                    normalise_term(
+                        _backup_str(record, "term") or None
+                    ),
+                    _backup_str(record, "session"),
+                )
+                if not key[0]:
+                    raise ValueError("title must not be empty")
+                if key[1] and (key[1], key[2]) not in known["classes"]:
+                    raise ValueError(f"unknown class {key[1]!r}")
+                is_published = record.get("is_published", True)
+                if not isinstance(is_published, bool):
+                    raise ValueError(
+                        "is_published must be true or false"
+                    )
+                description = _raw_text(record, "description")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"meeting_events[{index}]: {exc}"
+                )
+                continue
+            note("meeting_events", key, dict(record), index)
+            if not dry_run:
+                row = _event_row(key)
+                if row is None:
+                    row = MeetingEvent(
+                        title=key[0], term=key[3], session=key[4],
+                        school_class=(
+                            SchoolClass.objects.get(
+                                name=key[1], academic_year=key[2]
+                            ) if key[1] else None
+                        ),
+                    )
+                row.description = description
+                row.is_published = is_published
+                row.save()
+        for index, record in enumerate(records("meeting_slots")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                event_key = _event_key(record)
+                if event_key not in known["meeting_events"]:
+                    raise ValueError(
+                        f"unknown meeting event {event_key[0]!r}"
+                    )
+                starts_at = _parse_backup_datetime(
+                    record.get("starts_at")
+                )
+                ends_at = _parse_backup_datetime(record.get("ends_at"))
+                if starts_at is None or ends_at is None:
+                    raise ValueError(
+                        "starts_at/ends_at must be datetimes"
+                    )
+                if ends_at <= starts_at:
+                    raise ValueError("slot must end after it starts")
+                teacher = _backup_str(record, "teacher_label")
+                location = _backup_str(record, "location")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"meeting_slots[{index}]: {exc}"
+                )
+                continue
+            note(
+                "meeting_slots",
+                (event_key, _iso_or_none(starts_at), teacher),
+                dict(record), index,
+            )
+            if not dry_run:
+                event_row = _event_row(event_key)
+                row = MeetingSlot.objects.filter(
+                    event=event_row, starts_at=starts_at,
+                    teacher_label=teacher,
+                ).first()
+                if row is None:
+                    row = MeetingSlot(
+                        event=event_row, starts_at=starts_at,
+                        teacher_label=teacher,
+                    )
+                row.ends_at = ends_at
+                row.location = location
+                row.save()
+        for index, record in enumerate(records("meeting_bookings")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                event_key = _event_key(record)
+                if event_key not in known["meeting_events"]:
+                    raise ValueError(
+                        f"unknown meeting event {event_key[0]!r}"
+                    )
+                slot_starts = _parse_backup_datetime(
+                    record.get("slot_starts_at")
+                )
+                teacher = _backup_str(record, "slot_teacher_label")
+                slot_key = (
+                    event_key, _iso_or_none(slot_starts), teacher
+                )
+                if slot_key not in known["meeting_slots"]:
+                    raise ValueError("unknown meeting slot")
+                student_id = _backup_str(record, "student_id")
+                if student_id not in known["students"]:
+                    raise ValueError(
+                        f"unknown student {student_id!r}"
+                    )
+                status = _backup_str(record, "status")
+                if status not in ("booked", "cancelled"):
+                    raise ValueError(f"unknown status {status!r}")
+                created_at = _parse_backup_datetime(
+                    record.get("created_at")
+                )
+                cancelled_at = _parse_backup_datetime(
+                    record.get("cancelled_at")
+                )
+                cancelled_by = _backup_str(
+                    record, "cancelled_by_label"
+                )
+                guardian_username = _backup_str(
+                    record, "guardian_username"
+                )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"meeting_bookings[{index}]: {exc}"
+                )
+                continue
+            note(
+                "meeting_bookings",
+                (
+                    event_key, _iso_or_none(slot_starts), teacher,
+                    student_id, status, _iso_or_none(created_at),
+                ),
+                dict(record), index,
+            )
+            if not dry_run:
+                from django.db import IntegrityError as _IntegrityError
+
+                event_row = _event_row(event_key)
+                slot_row = MeetingSlot.objects.filter(
+                    event=event_row, starts_at=slot_starts,
+                    teacher_label=teacher,
+                ).first()
+                student_row = Student.objects.get(
+                    student_id=student_id
+                )
+                guardian_row = (
+                    GuardianProfile.objects.filter(
+                        user__username=guardian_username
+                    ).first() if guardian_username else None
+                )
+                existing = MeetingBooking.objects.filter(
+                    slot=slot_row, student=student_row,
+                    status=status,
+                )
+                if created_at is not None:
+                    existing = existing.filter(
+                        created_at=created_at
+                    )
+                row = existing.first()
+                if row is None:
+                    row = MeetingBooking(
+                        slot=slot_row, event=event_row,
+                        student=student_row,
+                    )
+                row.guardian = guardian_row
+                row.status = status
+                row.cancelled_at = cancelled_at
+                row.cancelled_by_label = cancelled_by
+                try:
+                    row.save()
+                except _IntegrityError:
+                    report["errors"].append(
+                        f"meeting_bookings[{index}]: booking "
+                        "clashes with an active booking; skipped"
+                    )
+                    continue
+                if created_at is not None and (
+                    row.created_at != created_at
+                ):
+                    MeetingBooking.objects.filter(pk=row.pk).update(
                         created_at=created_at
                     )
         # -- school settings -------------------------------------------

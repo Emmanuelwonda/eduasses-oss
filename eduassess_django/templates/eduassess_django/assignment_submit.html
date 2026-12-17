@@ -1,0 +1,19 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}{{ assignment.title }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{{ assignment.title }}</h1>
+<p>{{ assignment.subject.name }} &middot; {{ assignment.school_class }} &middot; due {{ assignment.due_at }} &middot; max {{ assignment.max_marks }} marks</p>
+<p>Student: <strong>{{ submission.student.full_name }}</strong>. If this is not you, stop and tell your teacher.</p>
+{% if assignment.instructions %}<p>{{ assignment.instructions|linebreaksbr }}</p>{% endif %}
+{% if submission.status == "graded" %}
+<p>Graded: <strong>{{ submission.grade_score }}/{{ assignment.max_marks }}</strong>{% if submission.is_late %} (submitted late){% endif %}</p>
+{% if submission.feedback %}<p>Feedback: {{ submission.feedback|linebreaksbr }}</p>{% endif %}
+{% elif submission.status == "submitted" %}
+<p>Submitted {{ submission.submitted_at }}{% if submission.is_late %} (recorded as late){% endif %}. You can update your text below until it is graded.</p>
+{% endif %}
+{% if submission.status != "graded" %}
+<form method="post" action="">{% csrf_token %}
+<p><label>Your submission<br><textarea name="submission_text" rows="10">{{ submission.submission_text }}</textarea></label></p>
+<button type="submit">Submit</button></form>
+{% endif %}
+{% endblock %}

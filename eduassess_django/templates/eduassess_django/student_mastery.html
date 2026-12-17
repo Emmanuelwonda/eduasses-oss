@@ -1,0 +1,14 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Mastery - {{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Mastery: {{ student.full_name }} ({{ student.student_id }})</h1>
+<p>At least {{ min_evidence }} linked evidence items are needed before a percentage is shown.</p>
+{% if rows %}<table><caption>Objective mastery</caption>
+<tr><th scope="col">Objective</th><th scope="col">Mastery</th><th scope="col">Evidence</th><th scope="col">Marks</th><th scope="col">Sources</th></tr>
+{% for row in rows %}<tr><td>{{ row.objective.subject.name }} {{ row.objective.code }}: {{ row.objective.title }}</td>
+<td>{% if row.result.percent is not None %}{{ row.result.percent }}% ({{ row.result.status }}){% else %}Insufficient evidence{% endif %}</td>
+<td>{{ row.result.evidence_count }}/{{ row.result.min_evidence }}</td>
+<td>{{ row.result.earned }}/{{ row.result.possible }}</td>
+<td>{{ row.sources|join:", "|default:"-" }}</td></tr>{% endfor %}</table>
+{% else %}<p>No learning objectives yet.</p>{% endif %}
+{% endblock %}

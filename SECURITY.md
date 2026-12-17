@@ -8,8 +8,8 @@ security fixes:
 
 | Version | Supported |
 | --- | --- |
-| Latest 1.7.x | Yes |
-| 1.6.x and earlier | No — upgrade to the latest 1.7.x |
+| Latest 1.8.x | Yes |
+| 1.7.x and earlier | No — upgrade to the latest 1.8.x |
 
 ## Reporting a vulnerability
 

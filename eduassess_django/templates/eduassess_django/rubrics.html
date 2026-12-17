@@ -1,0 +1,16 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Rubrics - EduAssess{% endblock %}
+{% block content %}
+<h1>Rubrics</h1>
+{% if rubrics %}<table><caption>Rubrics</caption><tr><th scope="col">Title</th><th scope="col">Subject</th><th scope="col">Criteria</th><th scope="col"></th></tr>
+{% for r in rubrics %}<tr><td>{{ r.title }}</td><td>{{ r.subject.name|default:"-" }}</td><td>{{ r.criteria|length }}</td>
+<td><a href="{% url 'eduassess:rubric_print' r.pk %}">Printable sheet</a></td></tr>{% endfor %}</table>
+{% else %}<p>No rubrics yet.</p>{% endif %}
+<h2>New rubric</h2>
+<p>One criterion per line: <code>Criterion | weight | Level:points:descriptor; Level:points:descriptor</code></p>
+<form method="post" action="">{% csrf_token %}
+<p><label>Title <input type="text" name="title" value="{{ form.title|default:'' }}" required></label>
+<label>Subject <select name="subject_id"><option value="">Any</option>{% for s in subjects %}<option value="{{ s.pk }}">{{ s.name }}</option>{% endfor %}</select></label></p>
+<p><label>Criteria<br><textarea name="criteria_spec" rows="8" placeholder="Content | 2 | Excellent:4:Full and accurate; Good:3:Mostly complete; Weak:1:Gaps">{{ form.criteria_spec|default:'' }}</textarea></label></p>
+<button type="submit">Create rubric</button></form>
+{% endblock %}

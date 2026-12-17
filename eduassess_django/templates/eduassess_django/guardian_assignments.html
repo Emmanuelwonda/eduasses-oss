@@ -1,0 +1,11 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Assignments - {{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Assignments{% if student.school_class %} - {{ student.school_class }}{% endif %}</h1>
+<p>For {{ student.full_name }} ({{ student.student_id }}).</p>
+{% if assignments %}<table><caption>Class assignments</caption>
+<tr><th scope="col">Title</th><th scope="col">Subject</th><th scope="col">Due</th><th scope="col">Instructions</th></tr>
+{% for a in assignments %}<tr><td>{{ a.title }}</td><td>{{ a.subject.name }}</td><td>{{ a.due_at }}</td><td>{{ a.instructions|linebreaksbr }}</td></tr>{% endfor %}</table>
+{% else %}<p>No assignments published for this class yet.</p>{% endif %}
+{% endblock %}

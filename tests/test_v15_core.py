@@ -494,8 +494,8 @@ class CsvComponentTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version_and_exports(self):
-        self.assertEqual(eduassess.__version__, "1.7.0")
-        self.assertEqual(eduassess_django.__version__, "1.7.0")
+        self.assertEqual(eduassess.__version__, "1.8.0")
+        self.assertEqual(eduassess_django.__version__, "1.8.0")
         for name in (
             "AssessmentComponent", "derive_ca_total", "semester_gpa",
             "cumulative_gpa", "flag_interventions",

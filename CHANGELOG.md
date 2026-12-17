@@ -5,6 +5,54 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0-1.7.0 additions. With no assignments,
+rubrics, objectives or meeting events created, behaviour is
+exactly as before. Still synthetic data only, mock AI provider by
+default, no live school users or pilot, and no real-provider
+evaluation yet (issue #4). See
+docs/assignments-rubrics-mastery-meetings.md.
+
+### Added
+- Assignments/homework (core `eduassess.assignments` lateness and
+  scaling helpers; Django `Assignment` + `AssignmentSubmission`,
+  migration `0016`). Staff `assignments/` + detail: one-student
+  submission codes at `assignment-submit/<code>/` (hash only
+  stored, shown once, rate-limited, generic 404s), staff-recorded
+  paper submissions, server-computed late flag, grading with
+  feedback, explicit audited apply-to-CA-component. Guardians see
+  their own child's class assignments in the portal and via
+  signed links (`guardian/<token>/assignments/`).
+- Rubrics (core `eduassess.rubrics`: `Rubric`, `RubricCriterion`,
+  `RubricLevel`, `validate_rubric`, `parse_rubric_spec`,
+  `grade_rubric`, `render_rubric_html`; Django `Rubric`). Staff
+  builder `rubrics/` + printable sheet; weighted totals normalise
+  each criterion by its own maximum; per-criterion selections are
+  stored on graded submissions.
+- Learning objectives and mastery (core `eduassess.mastery`:
+  `Evidence`, `MasteryResult`, `compute_mastery`; Django
+  `LearningObjective`, objective links on `Question`, `Score` and
+  `Assignment`). Staff `objectives/` linking, class heatmap
+  `objectives/mastery/`, student view, guardian own-child view.
+  Denominators always shown; below the minimum-evidence rule
+  (`EDUASSESS_MASTERY_MIN_EVIDENCE`, default 3) mastery is
+  labelled insufficient evidence with no percentage.
+- Parent-teacher meeting slots (Django `MeetingEvent`,
+  `MeetingSlot`, `MeetingBooking`). Staff `meetings/` + roster;
+  guardian portal booking, one active booking per child per
+  event and per slot enforced by conditional unique constraints;
+  cancellation by either side audited; no external calendar.
+- Additive backup sections `rubrics`, `learning_objectives`,
+  `assignments`, `assignment_submissions`, `meeting_events`,
+  `meeting_slots`, `meeting_bookings` (older backups restore
+  unchanged; submission access-code hashes are excluded).
+
+### Changed
+- Version 1.8.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.8.x.
+
 ## [1.7.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

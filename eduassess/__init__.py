@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -99,6 +99,17 @@ from .sms_text import (
     SmsText, format_result_sms, gsm_septets, result_sms_csv,
     sms_segments,
 )
+# Added in 1.8.0 (additive; see docs/api-stability.md).
+from .assignments import scale_to_max, submission_is_late
+from .mastery import (
+    DEFAULT_MIN_EVIDENCE, MASTERY_STATUSES, Evidence, MasteryResult,
+    compute_mastery,
+)
+from .rubrics import (
+    CriterionGrade, Rubric, RubricCriterion, RubricGrade,
+    RubricLevel, grade_rubric, parse_rubric_spec, render_rubric_html,
+    rubric_from_dicts, rubric_to_dicts, validate_rubric,
+)
 
 __all__ = [
     "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
@@ -164,4 +175,12 @@ __all__ = [
     "render_marking_scheme_html", "render_marking_scheme_pdf",
     "SmsText", "gsm_septets", "sms_segments",
     "format_result_sms", "result_sms_csv",
+    # Added in 1.8.0 (additive; see docs/api-stability.md).
+    "submission_is_late", "scale_to_max",
+    "DEFAULT_MIN_EVIDENCE", "MASTERY_STATUSES", "Evidence",
+    "MasteryResult", "compute_mastery",
+    "Rubric", "RubricCriterion", "RubricLevel", "CriterionGrade",
+    "RubricGrade", "validate_rubric", "rubric_from_dicts",
+    "rubric_to_dicts", "parse_rubric_spec", "grade_rubric",
+    "render_rubric_html",
 ]

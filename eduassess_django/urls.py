@@ -7,7 +7,12 @@ Include from a host project, e.g.::
 Staff views are gated by ``views.staff_required`` (HTML) and
 ``views.api_staff_required`` / ``views.api_auth_required`` (JSON API,
 403 JSON instead of a redirect; staff session or scoped API key).
-v1.7 adds ``question-bank/`` (+ CSV export/delete, staff only --
+v1.8 adds ``assignments/`` (+ detail, CA-component apply, public
+``assignment-submit/<code>/``), ``rubrics/`` (+ printable sheet),
+``objectives/`` (+ class mastery heatmap, student mastery),
+``meetings/`` (+ roster), guardian-portal assignments/mastery/
+meetings for the guardian's own child, and signed-link
+``guardian/<token>/assignments/``. v1.7 adds ``question-bank/`` (+ CSV export/delete, staff only --
 answer keys on show), ``quizzes/`` (assemble from the bank;
 ``quizzes/<pk>/`` detail with printable paper, staff-only marking
 scheme, access-code issuing, teacher marking and CA-component
@@ -42,7 +47,8 @@ from django.urls import path
 
 from . import (
     class_tools, comment_analytics_views, exam_tools, insights,
-    moderation, portal, promotion_batch, quiz_tools, registers, views,
+    learning_tools, moderation, portal, promotion_batch, quiz_tools,
+    registers, views,
 )
 
 app_name = "eduassess"
@@ -189,6 +195,46 @@ urlpatterns = [
     path("sms-results/", quiz_tools.sms_results, name="sms_results"),
     path("sms-results.csv", quiz_tools.sms_results_csv,
          name="sms_results_csv"),
+    # v1.8: assignments, rubrics, objectives/mastery, meetings.
+    path("assignments/", learning_tools.assignments_page,
+         name="assignments"),
+    path("assignments/<int:pk>/", learning_tools.assignment_detail,
+         name="assignment_detail"),
+    path(
+        "assignments/<int:pk>/submissions/<int:submission_id>/"
+        "apply-component/",
+        learning_tools.assignment_apply,
+        name="assignment_apply",
+    ),
+    path("assignment-submit/<str:code>/",
+         learning_tools.assignment_submit, name="assignment_submit"),
+    path("rubrics/", learning_tools.rubrics_page, name="rubrics"),
+    path("rubrics/<int:pk>/print/", learning_tools.rubric_print,
+         name="rubric_print"),
+    path("objectives/", learning_tools.objectives_page,
+         name="objectives"),
+    path("objectives/mastery/", learning_tools.mastery_page,
+         name="mastery"),
+    path("objectives/student/<int:pk>/",
+         learning_tools.student_mastery_page, name="student_mastery"),
+    path("meetings/", learning_tools.meetings_page, name="meetings"),
+    path("meetings/<int:pk>/", learning_tools.meeting_detail,
+         name="meeting_detail"),
+    path(
+        "portal/students/<int:pk>/assignments/",
+        learning_tools.portal_assignments,
+        name="portal_assignments",
+    ),
+    path(
+        "portal/students/<int:pk>/mastery/",
+        learning_tools.portal_mastery,
+        name="portal_mastery",
+    ),
+    path(
+        "portal/students/<int:pk>/meetings/",
+        learning_tools.portal_meetings,
+        name="portal_meetings",
+    ),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
     path("results.xlsx", views.results_xlsx, name="results_xlsx"),
@@ -257,6 +303,11 @@ urlpatterns = [
         "guardian/<str:token>/",
         views.guardian_report,
         name="guardian_report",
+    ),
+    path(
+        "guardian/<str:token>/assignments/",
+        learning_tools.guardian_assignments,
+        name="guardian_assignments",
     ),
     path(
         "guardian/<str:token>/report.pdf",

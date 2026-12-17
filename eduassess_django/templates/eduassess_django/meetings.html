@@ -1,0 +1,17 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Parent-teacher meetings - EduAssess{% endblock %}
+{% block content %}
+<h1>Parent-teacher meetings</h1>
+{% if events %}<table><caption>Meeting events</caption><tr><th scope="col">Title</th><th scope="col">Class</th><th scope="col">Published</th><th scope="col">Slots</th><th scope="col"></th></tr>
+{% for e in events %}<tr><td>{{ e.title }}</td><td>{{ e.school_class|default:"Whole school" }}</td><td>{{ e.is_published|yesno:"Yes,No" }}</td><td>{{ e.slots.count }}</td>
+<td><a href="{% url 'eduassess:meeting_detail' e.pk %}">Roster / slots</a></td></tr>{% endfor %}</table>
+{% else %}<p>No meeting events yet.</p>{% endif %}
+<h2>New meeting event</h2>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="create_event">
+<p><label>Title <input type="text" name="title" required></label>
+<label>Class <select name="school_class_id"><option value="">Whole school</option>{% for c in classes %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></label></p>
+<p><label>Description<br><textarea name="description" rows="2"></textarea></label></p>
+<p><label>Term <input type="text" name="term" value="Term 1"></label><label>Session <input type="text" name="session"></label>
+<label><input type="checkbox" name="is_published" checked> Published</label></p>
+<button type="submit">Create event</button></form>
+{% endblock %}

@@ -292,3 +292,18 @@ msgstr ""
 
 msgid "Result SMS"
 msgstr ""
+
+msgid "Assignments"
+msgstr ""
+
+msgid "Rubrics"
+msgstr ""
+
+msgid "Learning objectives"
+msgstr ""
+
+msgid "Mastery"
+msgstr ""
+
+msgid "Meetings"
+msgstr ""

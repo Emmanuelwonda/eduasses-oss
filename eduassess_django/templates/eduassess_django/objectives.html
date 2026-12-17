@@ -1,0 +1,28 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Learning objectives - EduAssess{% endblock %}
+{% block content %}
+<h1>Learning objectives</h1>
+<p>Mastery needs at least {{ min_evidence }} linked evidence items before a percentage is shown; below that it is labelled insufficient evidence.</p>
+<p><a href="{% url 'eduassess:mastery' %}">Class mastery heatmap</a></p>
+{% if objectives %}<table><caption>Objectives</caption><tr><th scope="col">Subject</th><th scope="col">Code</th><th scope="col">Title</th><th scope="col">Active</th></tr>
+{% for o in objectives %}<tr><td>{{ o.subject.name }}</td><td>{{ o.code }}</td><td>{{ o.title }}</td><td>{{ o.is_active|yesno:"Yes,No" }}</td></tr>{% endfor %}</table>
+{% else %}<p>No objectives yet.</p>{% endif %}
+<h2>New objective</h2>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="create">
+<p><label>Subject <select name="subject_id">{% for s in subjects %}<option value="{{ s.pk }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label>Code <input type="text" name="code" required></label>
+<label>Title <input type="text" name="title" required></label>
+<label>Sort <input type="number" name="sort_order" value="0"></label></p>
+<p><label>Description<br><textarea name="description" rows="2"></textarea></label></p>
+<button type="submit">Create objective</button></form>
+<h2>Link evidence</h2>
+<form method="post" action="">{% csrf_token %}
+<p><label>Objective <select name="objective_id">{% for o in objectives %}<option value="{{ o.pk }}">{{ o.subject.name }} {{ o.code }}: {{ o.title }}</option>{% endfor %}</select></label></p>
+<p><label>Question <select name="question_id"><option value="">-</option>{% for q in questions %}<option value="{{ q.pk }}">{{ q.subject.name }} / {{ q.topic }}: {{ q.text|truncatechars:60 }}</option>{% endfor %}</select></label>
+<button type="submit" name="action" value="link_question">Link question</button></p>
+<p><label>Assignment <select name="assignment_id"><option value="">-</option>{% for a in assignments %}<option value="{{ a.pk }}">{{ a.title }} ({{ a.subject.name }}, {{ a.school_class }})</option>{% endfor %}</select></label>
+<button type="submit" name="action" value="link_assignment">Link assignment</button></p>
+<p><label>Score <select name="score_id"><option value="">-</option>{% for s in scores %}<option value="{{ s.pk }}">{{ s.student.full_name }} {{ s.subject.name }} {{ s.session }} {{ s.term }}</option>{% endfor %}</select></label>
+<button type="submit" name="action" value="link_score">Link score</button></p>
+</form>
+{% endblock %}

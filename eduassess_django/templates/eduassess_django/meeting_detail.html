@@ -1,0 +1,23 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}{{ event.title }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{{ event.title }}</h1>
+<p>{{ event.school_class|default:"Whole school" }} &middot; {{ event.session }} {{ event.term }} &middot; published: {{ event.is_published|yesno:"Yes,No" }}</p>
+{% if event.description %}<p>{{ event.description|linebreaksbr }}</p>{% endif %}
+<p>Print this page from your browser for a paper roster.</p>
+{% if rows %}<table><caption>Meeting roster</caption>
+<tr><th scope="col">Starts</th><th scope="col">Ends</th><th scope="col">Teacher</th><th scope="col">Location</th><th scope="col">Booked for</th><th scope="col"></th></tr>
+{% for row in rows %}<tr><td>{{ row.slot.starts_at }}</td><td>{{ row.slot.ends_at }}</td>
+<td>{{ row.slot.teacher_label|default:"-" }}</td><td>{{ row.slot.location|default:"-" }}</td>
+<td>{% if row.booking %}{{ row.booking.student.full_name }} ({{ row.booking.student.student_id }}){% else %}Available{% endif %}</td>
+<td>{% if row.booking %}<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="cancel_booking">
+<input type="hidden" name="booking_id" value="{{ row.booking.pk }}"><button type="submit">Cancel booking</button></form>{% endif %}</td></tr>{% endfor %}
+</table>{% else %}<p>No slots yet.</p>{% endif %}
+<h2>Add slot</h2>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="add_slot">
+<p><label>Starts <input type="datetime-local" name="starts_at" required></label>
+<label>Ends <input type="datetime-local" name="ends_at" required></label></p>
+<p><label>Teacher <input type="text" name="teacher_label"></label>
+<label>Location <input type="text" name="location"></label></p>
+<button type="submit">Add slot</button></form>
+{% endblock %}

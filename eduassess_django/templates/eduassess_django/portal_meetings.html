@@ -1,0 +1,23 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Meetings - {{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Parent-teacher meetings for {{ student.full_name }}</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back to {{ student.full_name }}</a></p>
+{% if event_rows %}{% for er in event_rows %}
+<h2>{{ er.event.title }}</h2>
+{% if er.event.description %}<p>{{ er.event.description|linebreaksbr }}</p>{% endif %}
+{% if er.my_booking %}<p>Your booking: <strong>{{ er.my_booking.slot.starts_at }}</strong>{% if er.my_booking.slot.teacher_label %} with {{ er.my_booking.slot.teacher_label }}{% endif %}{% if er.my_booking.slot.location %} at {{ er.my_booking.slot.location }}{% endif %}.</p>
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="cancel">
+<input type="hidden" name="booking_id" value="{{ er.my_booking.pk }}"><button type="submit">Cancel my booking</button></form>
+{% endif %}
+{% if er.slots %}<table><caption>Slots for {{ er.event.title }}</caption>
+<tr><th scope="col">Starts</th><th scope="col">Ends</th><th scope="col">Teacher</th><th scope="col">Location</th><th scope="col"></th></tr>
+{% for sr in er.slots %}<tr><td>{{ sr.slot.starts_at }}</td><td>{{ sr.slot.ends_at }}</td>
+<td>{{ sr.slot.teacher_label|default:"-" }}</td><td>{{ sr.slot.location|default:"-" }}</td>
+<td>{% if sr.booked %}Booked{% elif er.my_booking %}You already have a booking{% else %}
+<form method="post" action="">{% csrf_token %}<input type="hidden" name="action" value="book">
+<input type="hidden" name="slot_id" value="{{ sr.slot.pk }}"><button type="submit">Book</button></form>{% endif %}</td></tr>{% endfor %}
+</table>{% else %}<p>No slots published yet.</p>{% endif %}
+{% endfor %}{% else %}<p>No meeting events published yet.</p>{% endif %}
+{% endblock %}

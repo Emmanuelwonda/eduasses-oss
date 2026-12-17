@@ -130,6 +130,11 @@ class Score(models.Model):
     exam_score = models.FloatField()
     ca_max = models.FloatField(default=40.0)
     exam_max = models.FloatField(default=60.0)
+    # v1.8: optional learning-objective links; this score then counts
+    # as mastery evidence for those objectives.
+    objectives = models.ManyToManyField(
+        "LearningObjective", blank=True, related_name="scores",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -1817,6 +1822,11 @@ class Question(models.Model):
     explanation = models.TextField(blank=True, default="")
     marks = models.FloatField(default=1.0)
     is_active = models.BooleanField(default=True)
+    # v1.8: optional learning-objective links; marked attempts at
+    # this question then count as mastery evidence.
+    objectives = models.ManyToManyField(
+        "LearningObjective", blank=True, related_name="questions",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True, blank=True, on_delete=models.SET_NULL,
@@ -2050,3 +2060,404 @@ class QuizAttempt(models.Model):
 
     def __str__(self):
         return f"{self.student} - {self.quiz} ({self.status})"
+
+
+# ---------------------------------------------------------------------------
+# v1.8: assignments, rubrics, learning objectives, meeting slots
+# ---------------------------------------------------------------------------
+
+class Rubric(models.Model):
+    """A grading rubric (v1.8): criteria x levels, stored as JSON.
+
+    ``criteria`` is the core storage shape
+    (``eduassess.rubrics.rubric_to_dicts``); validation and weighted
+    grading live in the core so the builder page, admin and backup
+    restore cannot drift apart.
+    """
+
+    title = models.CharField(max_length=200)
+    subject = models.ForeignKey(
+        Subject, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="rubrics",
+    )
+    criteria = models.JSONField(default=list, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_rubrics",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["title", "id"]
+
+    def to_core(self):
+        from eduassess.rubrics import rubric_from_dicts
+
+        return rubric_from_dicts(self.title, self.criteria or [])
+
+    def clean(self):
+        super().clean()
+        from eduassess.rubrics import rubric_from_dicts
+
+        try:
+            rubric_from_dicts(self.title, self.criteria or [])
+        except ValueError as exc:
+            raise ValidationError({"criteria": str(exc)}) from None
+
+    def __str__(self):
+        return self.title
+
+
+class LearningObjective(models.Model):
+    """One learning objective for a subject (v1.8).
+
+    Questions, assignments and scores link here optionally; mastery
+    is computed from that linked evidence only, with denominators
+    and a minimum-evidence rule (``eduassess.mastery``). No
+    objective content ships with the app.
+    """
+
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="objectives"
+    )
+    code = models.CharField(max_length=50)
+    title = models.CharField(max_length=300)
+    description = models.TextField(blank=True, default="")
+    sort_order = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["subject__name", "sort_order", "code", "id"]
+        unique_together = [("subject", "code")]
+
+    def clean(self):
+        super().clean()
+        if self.code is not None and not self.code.strip():
+            raise ValidationError({"code": "Objective code is required."})
+        if self.title is not None and not self.title.strip():
+            raise ValidationError({"title": "Objective title is required."})
+
+    def __str__(self):
+        return f"{self.subject} {self.code}: {self.title}"
+
+
+class Assignment(models.Model):
+    """Homework/assignment for one class + subject (v1.8).
+
+    Guardians (portal + signed link) see published assignments for
+    their child's class. Students submit text with a staff-issued
+    one-student code (hash only stored, like quiz attempts) or
+    staff record a paper submission. Grading is by score and/or
+    rubric; applying a grade to a CA component is an explicit,
+    audited staff action, never automatic.
+    """
+
+    school_class = models.ForeignKey(
+        SchoolClass, on_delete=models.CASCADE,
+        related_name="assignments",
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="assignments"
+    )
+    title = models.CharField(max_length=200)
+    instructions = models.TextField(blank=True, default="")
+    due_at = models.DateTimeField()
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(
+        max_length=20, blank=True, default=DEFAULT_SESSION
+    )
+    max_marks = models.FloatField(default=10.0)
+    is_published = models.BooleanField(default=True)
+    component = models.ForeignKey(
+        AssessmentComponent, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="assignments",
+        help_text=(
+            "Optional CA component a grade may be applied to by "
+            "explicit staff action."
+        ),
+    )
+    rubric = models.ForeignKey(
+        Rubric, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="assignments",
+    )
+    objectives = models.ManyToManyField(
+        LearningObjective, blank=True, related_name="assignments",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_assignments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["due_at", "school_class__name", "subject__name", "id"]
+        indexes = [
+            models.Index(
+                fields=["school_class", "is_published", "due_at"],
+                name="edu_assignment_class_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(max_marks__gt=0),
+                name="eduassess_assignment_max_positive",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.max_marks is not None and self.max_marks <= 0:
+            raise ValidationError(
+                {"max_marks": "Maximum marks must be positive."}
+            )
+        if self.title is not None and not self.title.strip():
+            raise ValidationError({"title": "Title is required."})
+
+    def __str__(self):
+        return f"{self.title} ({self.school_class}, {self.subject})"
+
+
+class AssignmentSubmission(models.Model):
+    """One student's submission for an assignment (v1.8).
+
+    Exactly one row per assignment+student. ``access_code_hash`` is
+    set only for code submissions (raw code shown once at issue);
+    staff-recorded paper submissions have no code. ``is_late`` is
+    computed at submission time from the due moment and stored, so
+    later due-date edits do not rewrite history.
+    """
+
+    STATUS_CHOICES = [
+        ("issued", "Code issued, not submitted"),
+        ("submitted", "Submitted, awaiting grading"),
+        ("graded", "Graded"),
+    ]
+    SOURCE_CHOICES = [
+        ("code", "Student code submission"),
+        ("paper", "Staff-recorded paper submission"),
+    ]
+
+    assignment = models.ForeignKey(
+        Assignment, on_delete=models.CASCADE,
+        related_name="submissions",
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE,
+        related_name="assignment_submissions",
+    )
+    access_code_hash = models.CharField(
+        max_length=64, null=True, blank=True, unique=True,
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="issued"
+    )
+    source = models.CharField(
+        max_length=10, choices=SOURCE_CHOICES, default="code"
+    )
+    submission_text = models.TextField(blank=True, default="")
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    is_late = models.BooleanField(default=False)
+    grade_score = models.FloatField(null=True, blank=True)
+    feedback = models.TextField(blank=True, default="")
+    rubric_selections = models.JSONField(default=dict, blank=True)
+    graded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_graded_submissions",
+    )
+    graded_at = models.DateTimeField(null=True, blank=True)
+    component_applied_at = models.DateTimeField(null=True, blank=True)
+    component_applied_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_applied_submissions",
+    )
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_issued_submissions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["assignment", "student__full_name", "id"]
+        unique_together = [("assignment", "student")]
+        indexes = [
+            models.Index(
+                fields=["assignment", "status"],
+                name="edu_submission_status_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(grade_score__isnull=True)
+                | Q(grade_score__gte=0),
+                name="eduassess_submission_grade_nonnegative",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if (
+            self.grade_score is not None
+            and self.assignment_id
+            and not 0 <= self.grade_score <= self.assignment.max_marks
+        ):
+            raise ValidationError({
+                "grade_score": (
+                    "Grade must be between 0 and "
+                    f"{self.assignment.max_marks:g}."
+                ),
+            })
+
+    def __str__(self):
+        return f"{self.student} - {self.assignment} ({self.status})"
+
+
+class MeetingEvent(models.Model):
+    """A parent-teacher meeting event (v1.8), e.g. an open evening.
+
+    Staff publish slots; a guardian books one slot per child per
+    event from the portal. No external calendar is involved.
+    """
+
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True, default="")
+    school_class = models.ForeignKey(
+        SchoolClass, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="meeting_events",
+        help_text="Blank = whole school.",
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(
+        max_length=20, blank=True, default=DEFAULT_SESSION
+    )
+    is_published = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_meeting_events",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return self.title
+
+
+class MeetingSlot(models.Model):
+    """One bookable meeting slot within an event (v1.8)."""
+
+    event = models.ForeignKey(
+        MeetingEvent, on_delete=models.CASCADE, related_name="slots"
+    )
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    location = models.CharField(max_length=200, blank=True, default="")
+    teacher_label = models.CharField(
+        max_length=200, blank=True, default=""
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["starts_at", "teacher_label", "id"]
+        indexes = [
+            models.Index(
+                fields=["event", "starts_at"],
+                name="edu_meeting_slot_event_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(ends_at__gt=F("starts_at")),
+                name="eduassess_meeting_slot_time_order",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if (
+            self.starts_at is not None
+            and self.ends_at is not None
+            and self.ends_at <= self.starts_at
+        ):
+            raise ValidationError(
+                {"ends_at": "Slot must end after it starts."}
+            )
+
+    @property
+    def active_booking(self):
+        return self.bookings.filter(status="booked").first()
+
+    def __str__(self):
+        return f"{self.event} {self.starts_at:%Y-%m-%d %H:%M}"
+
+
+class MeetingBooking(models.Model):
+    """A guardian's booking of one slot for one child (v1.8).
+
+    Clash-proof at the database level: conditional unique
+    constraints allow at most one active (``booked``) booking per
+    slot and per event+child, so two guardians racing for the same
+    slot cannot both succeed. Cancellation keeps the row (audited)
+    and frees the slot for rebooking.
+    """
+
+    STATUS_CHOICES = [
+        ("booked", "Booked"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    slot = models.ForeignKey(
+        MeetingSlot, on_delete=models.CASCADE, related_name="bookings"
+    )
+    event = models.ForeignKey(
+        MeetingEvent, on_delete=models.CASCADE,
+        related_name="bookings",
+    )
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE,
+        related_name="meeting_bookings",
+    )
+    guardian = models.ForeignKey(
+        GuardianProfile, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="meeting_bookings",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="booked"
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by_label = models.CharField(
+        max_length=200, blank=True, default=""
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["slot__starts_at", "student__full_name", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["slot"],
+                condition=Q(status="booked"),
+                name="eduassess_one_active_booking_per_slot",
+            ),
+            models.UniqueConstraint(
+                fields=["event", "student"],
+                condition=Q(status="booked"),
+                name="eduassess_one_active_booking_per_child_event",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.student} - {self.slot} ({self.status})"

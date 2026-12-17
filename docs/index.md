@@ -1,6 +1,6 @@
 # Documentation index
 
-EduAssess OSS v1.7.0 builds additively on the v1.0.0 code/API
+EduAssess OSS v1.8.0 builds additively on the v1.0.0 code/API
 stability release. It is built and
 tested with synthetic data only, has no live school users yet, and the
 AI comment feature defaults to a labelled mock provider — see the
@@ -76,6 +76,12 @@ AI comment feature defaults to a labelled mock provider — see the
   server-checked time limit, teacher-marked short/essay), and
   generation-only result SMS text with GSM/Unicode segment
   warnings (v1.7.0).
+- [Assignments, rubrics, mastery & meetings](assignments-rubrics-mastery-meetings.md)
+  — homework by one-student submission code or paper record with
+  server-computed lateness, weighted rubric grading with stored
+  selections, learning-objective mastery with denominators and a
+  minimum-evidence rule, and clash-proof parent-teacher meeting
+  booking (v1.8.0).
 - [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
   table, HTTPS and guardian-link notes, backups.
 

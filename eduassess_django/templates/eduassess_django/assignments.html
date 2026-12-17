@@ -1,0 +1,24 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Assignments - EduAssess{% endblock %}
+{% block content %}
+<h1>Assignments</h1>
+{% if assignments %}<table><caption>Assignments</caption>
+<tr><th scope="col">Title</th><th scope="col">Class</th><th scope="col">Subject</th><th scope="col">Due</th><th scope="col">Max</th><th scope="col">Published</th><th scope="col">Submissions</th><th scope="col"></th></tr>
+{% for a in assignments %}<tr><td>{{ a.title }}</td><td>{{ a.school_class }}</td><td>{{ a.subject.name }}</td><td>{{ a.due_at }}</td><td>{{ a.max_marks }}</td><td>{{ a.is_published|yesno:"Yes,No" }}</td><td>{{ a.submissions.count }}</td><td><a href="{% url 'eduassess:assignment_detail' a.pk %}">Open</a></td></tr>{% endfor %}
+</table>{% else %}<p>No assignments yet.</p>{% endif %}
+<h2>New assignment</h2>
+<form method="post" action="">{% csrf_token %}
+<p><label>Title <input type="text" name="title" required></label></p>
+<p><label>Class <select name="school_class_id">{% for c in classes %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}</select></label>
+<label>Subject <select name="subject_id">{% for s in subjects %}<option value="{{ s.pk }}">{{ s.name }}</option>{% endfor %}</select></label></p>
+<p><label>Instructions<br><textarea name="instructions" rows="4"></textarea></label></p>
+<p><label>Due <input type="datetime-local" name="due_at" required></label>
+<label>Max marks <input type="number" step="any" name="max_marks" value="10"></label></p>
+<p><label>Term <input type="text" name="term" value="Term 1"></label>
+<label>Session <input type="text" name="session"></label></p>
+<p><label>Rubric <select name="rubric_id"><option value="">None</option>{% for r in rubrics %}<option value="{{ r.pk }}">{{ r.title }}</option>{% endfor %}</select></label>
+<label>CA component <select name="component_id"><option value="">None</option>{% for c in components %}<option value="{{ c.pk }}">{{ c.name }}</option>{% endfor %}</select></label></p>
+<p><label>Learning objectives<br><select name="objective_ids" multiple size="5">{% for o in objectives %}<option value="{{ o.pk }}">{{ o.subject.name }} {{ o.code }}: {{ o.title }}</option>{% endfor %}</select></label></p>
+<p><label><input type="checkbox" name="is_published" checked> Published (guardians/students can see it)</label></p>
+<button type="submit">Create assignment</button></form>
+{% endblock %}

@@ -91,6 +91,20 @@ GSM/Unicode segment counts shown up front; EduAssess sends
 nothing and holds no provider credentials or phone numbers.
 Details: [docs/question-bank-quizzes-sms.md](docs/question-bank-quizzes-sms.md).
 
+## Do assignments, mastery and meetings need student accounts?
+
+No. From v1.8.0 students submit homework text with a one-student
+code issued by staff (only a hash is stored), or staff record a
+paper submission; lateness is computed by the server and grading
+can use a weighted rubric. Learning-objective mastery is computed
+only from evidence a teacher linked (questions, assignments,
+scores) and shows its denominators — below the minimum-evidence
+rule it says "insufficient evidence" instead of inventing a
+percentage. Parent-teacher meeting slots are booked by guardians
+in the portal, one per child per event, clash-proof; there is no
+external calendar and nothing is emailed. Details:
+[docs/assignments-rubrics-mastery-meetings.md](docs/assignments-rubrics-mastery-meetings.md).
+
 ## How do guardian report links work?
 
 Staff can issue a signed, expiring, revocable link per student and
