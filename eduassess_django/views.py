@@ -1,7 +1,11 @@
 """Staff-only views for the EduAssess Django layer.
 
 Every view requires a logged-in staff user: student scores and report
-comments are not public data. State changes are POST-only and
+comments are not public data. HTML views redirect anonymous users to
+the login page and return 403 for logged-in non-staff users. The JSON
+API (``api_*`` views) never redirects: anonymous and non-staff callers
+both get a ``403`` JSON error, which is easier for API clients to
+handle than an HTML login page. State changes are POST-only and
 CSRF-protected by Django's middleware plus ``{% csrf_token %}`` in the
 templates. No raw SQL is used anywhere; grading/AI rules come from the
 ``eduassess`` core via ``services``.
@@ -13,7 +17,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -44,12 +48,35 @@ def _term_from(request, source="GET"):
     return services.normalise_term(data.get("term"))
 
 
+def _session_from(request, source="GET"):
+    data = request.GET if source == "GET" else request.POST
+    return services.normalise_session(data.get("session"))
+
+
+def _filters(request, source="GET"):
+    """(term, session, class_id) from GET/POST; class_id is int or None."""
+    data = request.GET if source == "GET" else request.POST
+    raw_class_id = (data.get("class_id") or "").strip()
+    class_id = int(raw_class_id) if raw_class_id.isdigit() else None
+    return _term_from(request, source), _session_from(request, source), class_id
+
+
+def _period_query(term, session=""):
+    from urllib.parse import urlencode
+
+    params = {"term": term}
+    if session:
+        params["session"] = session
+    return "?" + urlencode(params)
+
+
 @staff_required
 def results_list(request):
     """Ranked results for a term, optionally filtered to one class."""
-    term = _term_from(request)
-    class_id = request.GET.get("class_id") or None
-    results = services.ranked_results(term, school_class_id=class_id)
+    term, session, class_id = _filters(request)
+    results = services.ranked_results(
+        term, school_class_id=class_id, session=session
+    )
     pk_by_student_id = dict(
         Student.objects.filter(
             student_id__in=[r.student_id for r in results]
@@ -63,11 +90,12 @@ def results_list(request):
         "eduassess_django/results.html",
         {
             "term": term,
+            "session": session,
             "results": results,
             "rows": rows,
             "summary": services.summarise(results),
             "classes": SchoolClass.objects.all(),
-            "selected_class_id": int(class_id) if class_id and class_id.isdigit() else None,
+            "selected_class_id": class_id,
         },
     )
 
@@ -78,24 +106,29 @@ def student_detail(request, pk):
     student = get_object_or_404(
         Student.objects.select_related("school_class"), pk=pk
     )
-    term = _term_from(request)
-    result = services.result_for_student(student, term)
+    term, session, _class_id = _filters(request)
+    result = services.result_for_student(student, term, session=session)
     scores = (
-        student.scores.filter(term=term)
+        student.scores.filter(term=term, session=session)
         .select_related("subject")
         .order_by("subject__name")
     )
-    comments = student.comment_approvals.filter(term=term).select_related("teacher")
+    comments = student.comment_approvals.filter(
+        term=term, session=session
+    ).select_related("teacher")
     return render(
         request,
         "eduassess_django/student_detail.html",
         {
             "student": student,
             "term": term,
+            "session": session,
             "result": result,
             "scores": scores,
             "comments": comments,
-            "generate_form": GenerateCommentForm(initial={"term": term}),
+            "generate_form": GenerateCommentForm(
+                initial={"term": term, "session": session}
+            ),
         },
     )
 
@@ -107,23 +140,33 @@ def csv_import(request):
         form = CSVImportForm(request.POST, request.FILES)
         if form.is_valid():
             term = form.cleaned_data["term"]
+            session = form.cleaned_data.get("session", "")
             try:
                 text = services.decode_csv_upload(form.cleaned_data["csv_file"].read())
                 core_students = import_students_csv(text)
                 counts = services.import_core_students(
-                    core_students, term=term, actor=request.user
+                    core_students, term=term, actor=request.user, session=session
                 )
             except ValueError as exc:
                 form.add_error("csv_file", str(exc))
             else:
+                # Redirect to the period actually imported when the CSV
+                # carried a single term/session of its own.
+                periods = {
+                    (services.normalise_session(getattr(s, "session", "") or session),
+                     services.normalise_term(getattr(s, "term", "") or term))
+                    for s in core_students
+                }
+                if len(periods) == 1:
+                    session, term = periods.pop()
                 messages.success(
                     request,
                     "Imported {scores} score(s) for {students} student(s) "
                     "({term}).".format(term=term, **counts),
                 )
-                return redirect(f"{_results_url()}?term={term}")
+                return redirect(f"{_results_url()}{_period_query(term, session)}")
     else:
-        form = CSVImportForm(initial={"term": _term_from(request)})
+        form = CSVImportForm(initial={"term": _term_from(request), "session": _session_from(request)})
     return render(request, "eduassess_django/import.html", {"form": form})
 
 
@@ -139,10 +182,15 @@ def generate_comment(request, pk):
     """Generate a pending AI comment suggestion for a student."""
     student = get_object_or_404(Student, pk=pk)
     form = GenerateCommentForm(request.POST)
-    term = form.cleaned_data["term"] if form.is_valid() else _term_from(request, "POST")
+    if form.is_valid():
+        term = form.cleaned_data["term"]
+        session = form.cleaned_data.get("session", "")
+    else:
+        term = _term_from(request, "POST")
+        session = _session_from(request, "POST")
     try:
         approval = services.create_comment_suggestion(
-            student, term=term, actor=request.user
+            student, term=term, actor=request.user, session=session
         )
     except (AINotConfigured, InvalidAIOutput, ValueError) as exc:
         messages.error(request, f"Could not generate a comment: {exc}")
@@ -152,7 +200,7 @@ def generate_comment(request, pk):
             f"Comment suggestion created via {approval.provider} provider. "
             "It is pending your approval and will not print until approved.",
         )
-    return redirect(f"{_student_url(student)}?term={term}")
+    return redirect(f"{_student_url(student)}{_period_query(term, session)}")
 
 
 def _student_url(student):
@@ -175,7 +223,7 @@ def _decide(request, approval_id, action):
                 request,
                 "Edited comment text must not be empty.",
             )
-            return redirect(f"{_student_url(approval.student)}?term={approval.term}")
+            return redirect(f"{_student_url(approval.student)}{_period_query(approval.term, approval.session)}")
         edited_text = form.cleaned_data["edited_text"]
     try:
         services.apply_comment_decision(
@@ -185,7 +233,7 @@ def _decide(request, approval_id, action):
         messages.error(request, str(exc))
     else:
         messages.success(request, f"Comment {approval.status}.")
-    return redirect(f"{_student_url(approval.student)}?term={approval.term}")
+    return redirect(f"{_student_url(approval.student)}{_period_query(approval.term, approval.session)}")
 
 
 @staff_required
@@ -217,8 +265,8 @@ def _school_name():
 def report_card_html(request, pk):
     """Print-ready HTML report card (approved comment only, if any)."""
     student = get_object_or_404(Student, pk=pk)
-    term = _term_from(request)
-    result, workflow = services.report_workflow(student, term)
+    term, session, _class_id = _filters(request)
+    result, workflow = services.report_workflow(student, term, session=session)
     html = render_report_card_html(result, workflow, school_name=_school_name())
     return HttpResponse(html, content_type="text/html; charset=utf-8")
 
@@ -233,8 +281,8 @@ def report_card_pdf(request, pk):
     instead of pretending a PDF exists.
     """
     student = get_object_or_404(Student, pk=pk)
-    term = _term_from(request)
-    result, workflow = services.report_workflow(student, term)
+    term, session, _class_id = _filters(request)
+    result, workflow = services.report_workflow(student, term, session=session)
     try:
         from eduassess.pdf_report import render_report_card_pdf
     except ImportError:
@@ -245,16 +293,17 @@ def report_card_pdf(request, pk):
             status=503,
             content_type="text/plain; charset=utf-8",
         )
-    pdf = _call_pdf_renderer(render_report_card_pdf, result, workflow, term)
+    pdf = _call_pdf_renderer(render_report_card_pdf, result, workflow, term, session)
     if isinstance(pdf, str):
         pdf = pdf.encode("utf-8")
     response = HttpResponse(pdf, content_type="application/pdf")
-    filename = f"report-card-{student.student_id}-{term}.pdf".replace(" ", "-")
+    period = f"{session}-{term}" if session else term
+    filename = f"report-card-{student.student_id}-{period}.pdf".replace(" ", "-").replace("/", "-")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
 
 
-def _call_pdf_renderer(renderer, result, workflow, term=""):
+def _call_pdf_renderer(renderer, result, workflow, term="", session=""):
     """Call the core PDF renderer with the arguments it accepts."""
     params = inspect.signature(renderer).parameters
     kwargs = {}
@@ -262,6 +311,192 @@ def _call_pdf_renderer(renderer, result, workflow, term=""):
         kwargs["school_name"] = _school_name()
     if "term" in params:
         kwargs["term"] = term
+    if "session" in params:
+        kwargs["session"] = session
     if "workflow" in params or len(params) >= 2:
         return renderer(result, workflow, **kwargs)
     return renderer(result, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Broadsheet / analytics pages, bulk ZIP download, and the JSON API (v0.3)
+# ---------------------------------------------------------------------------
+
+def _filter_context(request):
+    term, session, class_id = _filters(request)
+    return {
+        "term": term,
+        "session": session,
+        "classes": SchoolClass.objects.all(),
+        "selected_class_id": class_id,
+    }, (term, session, class_id)
+
+
+@staff_required
+def broadsheet_page(request):
+    """Class broadsheet: every student's subject totals/grades/position."""
+    context, (term, session, class_id) = _filter_context(request)
+    results = services.ranked_results(
+        term, school_class_id=class_id, session=session
+    )
+    try:
+        sheet = services.get_broadsheet(results)
+    except ImportError:
+        return HttpResponse(
+            "Broadsheet is not available in this installation "
+            "(eduassess.broadsheet is missing).",
+            status=503,
+            content_type="text/plain; charset=utf-8",
+        )
+    subjects = list(sheet.get("subjects", []))
+    rows = []
+    for row in sheet.get("rows", []):
+        scores = row.get("scores", {}) or {}
+        grades = row.get("grades", {}) or {}
+        rows.append({
+            "row": row,
+            "cells": [
+                {"score": scores.get(subject), "grade": grades.get(subject, "")}
+                for subject in subjects
+            ],
+        })
+    context.update({"subjects": subjects, "rows": rows})
+    return render(request, "eduassess_django/broadsheet.html", context)
+
+
+@staff_required
+def analytics_page(request):
+    """Per-subject analytics: mean/median/pass rate/grade distribution."""
+    context, (term, session, class_id) = _filter_context(request)
+    results = services.ranked_results(
+        term, school_class_id=class_id, session=session
+    )
+    try:
+        analytics = services.get_subject_analytics(results)
+    except ImportError:
+        return HttpResponse(
+            "Analytics is not available in this installation "
+            "(eduassess.broadsheet is missing).",
+            status=503,
+            content_type="text/plain; charset=utf-8",
+        )
+    rows = []
+    for subject in sorted(analytics):
+        stats = dict(analytics[subject] or {})
+        distribution = stats.get("distribution") or {}
+        stats["subject"] = subject
+        stats["distribution_items"] = sorted(distribution.items())
+        rows.append(stats)
+    context.update({"analytics_rows": rows})
+    return render(request, "eduassess_django/analytics.html", context)
+
+
+@staff_required
+@require_POST
+def bulk_report_zip(request):
+    """Download a ZIP of report-card PDFs (approved comments only).
+
+    POST-only with CSRF (form on the broadsheet page). Students without
+    a teacher-approved comment get no PDF; the core lists them in the
+    manifest inside the ZIP instead.
+    """
+    term, session, class_id = _filters(request, "POST")
+    try:
+        zip_bytes, _manifest = services.build_bulk_zip(
+            term, session=session, school_class_id=class_id,
+            school_name=_school_name(),
+        )
+    except ImportError:
+        return HttpResponse(
+            "Bulk report download is not available in this installation "
+            "(eduassess.bulk is missing).",
+            status=503,
+            content_type="text/plain; charset=utf-8",
+        )
+    period = f"{session}-{term}" if session else term
+    filename = f"report-cards-{period}.zip".replace(" ", "-").replace("/", "-")
+    response = HttpResponse(zip_bytes, content_type="application/zip")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def api_staff_required(view_func):
+    """JSON API gate: anonymous and non-staff callers get 403 JSON.
+
+    Unlike the HTML views there is no redirect to a login page; API
+    clients authenticate with the same session cookie as the staff
+    pages and receive ``{"error": ...}`` on failure.
+    """
+
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return JsonResponse(
+                {"error": "authentication required"}, status=403
+            )
+        if not user.is_staff:
+            return JsonResponse(
+                {"error": "staff access required"}, status=403
+            )
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped
+
+
+def _api_results(request):
+    term, session, class_id = _filters(request)
+    results = services.ranked_results(
+        term, school_class_id=class_id, session=session
+    )
+    return term, session, class_id, results
+
+
+@api_staff_required
+def api_results(request):
+    """GET api/results/?term=&session=&class_id= -- ranked results JSON."""
+    term, session, class_id, results = _api_results(request)
+    return JsonResponse({
+        "term": term,
+        "session": session,
+        "class_id": class_id,
+        "summary": services.summarise(results),
+        "results": [
+            services.result_to_dict(r, term=term, session=session)
+            for r in results
+        ],
+    })
+
+
+@api_staff_required
+def api_broadsheet(request):
+    """GET api/broadsheet/?term=&session=&class_id= -- broadsheet JSON."""
+    term, session, class_id, results = _api_results(request)
+    try:
+        sheet = services.get_broadsheet(results)
+    except ImportError:
+        return JsonResponse(
+            {"error": "broadsheet is not available in this installation"},
+            status=503,
+        )
+    return JsonResponse({
+        "term": term, "session": session, "class_id": class_id,
+        "broadsheet": sheet,
+    })
+
+
+@api_staff_required
+def api_analytics(request):
+    """GET api/analytics/?term=&session=&class_id= -- subject analytics JSON."""
+    term, session, class_id, results = _api_results(request)
+    try:
+        analytics = services.get_subject_analytics(results)
+    except ImportError:
+        return JsonResponse(
+            {"error": "analytics is not available in this installation"},
+            status=503,
+        )
+    return JsonResponse({
+        "term": term, "session": session, "class_id": class_id,
+        "analytics": analytics,
+    })

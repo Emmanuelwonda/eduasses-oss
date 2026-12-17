@@ -14,6 +14,7 @@ from django.db import models
 from django.db.models import F, Q
 
 DEFAULT_TERM = "Term 1"
+DEFAULT_SESSION = ""  # e.g. "2026/2027"; blank = unspecified (pre-v0.3 rows)
 
 
 class SchoolClass(models.Model):
@@ -75,7 +76,7 @@ class Subject(models.Model):
 
 
 class Score(models.Model):
-    """One student's raw CA + exam marks for one subject in one term.
+    """One student's raw CA + exam marks for one subject in one term/session.
 
     Raw marks are stored alongside their maximums so the core gradebook
     can normalise them; the weighted total itself is never stored, it
@@ -89,6 +90,7 @@ class Score(models.Model):
         Subject, on_delete=models.CASCADE, related_name="scores"
     )
     term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
     ca_score = models.FloatField()
     exam_score = models.FloatField()
     ca_max = models.FloatField(default=40.0)
@@ -97,8 +99,8 @@ class Score(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["student__full_name", "subject__name", "term"]
-        unique_together = [("student", "subject", "term")]
+        ordering = ["student__full_name", "subject__name", "session", "term"]
+        unique_together = [("student", "subject", "term", "session")]
         constraints = [
             models.CheckConstraint(
                 condition=Q(ca_max__gt=0) & Q(exam_max__gt=0),
@@ -139,8 +141,9 @@ class Score(models.Model):
             raise ValidationError(errors)
 
     def __str__(self):
+        period = f"{self.session} {self.term}".strip()
         return (
-            f"{self.student} - {self.subject} ({self.term}): "
+            f"{self.student} - {self.subject} ({period}): "
             f"CA {self.ca_score}/{self.ca_max}, "
             f"exam {self.exam_score}/{self.exam_max}"
         )
@@ -166,6 +169,7 @@ class CommentApproval(models.Model):
         Student, on_delete=models.CASCADE, related_name="comment_approvals"
     )
     term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
     suggestion_text = models.TextField()
     approved_text = models.TextField(blank=True, default="")
     status = models.CharField(
@@ -196,7 +200,8 @@ class CommentApproval(models.Model):
         )
 
     def __str__(self):
-        return f"Comment for {self.student} ({self.term}): {self.status}"
+        period = f"{self.session} {self.term}".strip()
+        return f"Comment for {self.student} ({period}): {self.status}"
 
 
 class AuditLog(models.Model):

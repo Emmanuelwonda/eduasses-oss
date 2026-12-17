@@ -3,16 +3,16 @@
 {% block content %}
 <h1>{{ student.full_name }} ({{ student.student_id }})</h1>
 <p>
-  {{ student.school_class|default:"No class" }} &middot; {{ term }} &middot;
+  {{ student.school_class|default:"No class" }} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }} &middot;
   Average: {{ result.average }}
   {% if result.position %}&middot; Position: {{ result.position }}{% endif %}
 </p>
 <p>
-  <a href="{% url 'eduassess:report_card_html' student.pk %}?term={{ term|urlencode }}">Report card (HTML)</a>
+  <a href="{% url 'eduassess:report_card_html' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Report card (HTML)</a>
   &middot;
-  <a href="{% url 'eduassess:report_card_pdf' student.pk %}?term={{ term|urlencode }}">Report card (PDF)</a>
+  <a href="{% url 'eduassess:report_card_pdf' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Report card (PDF)</a>
   &middot;
-  <a href="{% url 'eduassess:results' %}?term={{ term|urlencode }}">Back to results</a>
+  <a href="{% url 'eduassess:results' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Back to results</a>
 </p>
 
 <h2>Scores</h2>

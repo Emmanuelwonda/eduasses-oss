@@ -34,25 +34,25 @@ class SubjectAdmin(admin.ModelAdmin):
 @admin.register(Score)
 class ScoreAdmin(admin.ModelAdmin):
     list_display = (
-        "student", "subject", "term", "ca_score", "ca_max",
+        "student", "subject", "session", "term", "ca_score", "ca_max",
         "exam_score", "exam_max", "updated_at",
     )
-    list_filter = ("term", "subject", "student__school_class")
-    search_fields = ("student__student_id", "student__full_name", "subject__name")
+    list_filter = ("session", "term", "subject", "student__school_class")
+    search_fields = ("student__student_id", "student__full_name", "subject__name", "session", "term")
     autocomplete_fields = ("student", "subject")
-    ordering = ("student__full_name", "subject__name", "term")
+    ordering = ("student__full_name", "subject__name", "session", "term")
 
 
 @admin.register(CommentApproval)
 class CommentApprovalAdmin(admin.ModelAdmin):
     list_display = (
-        "student", "term", "status", "provider", "teacher",
+        "student", "session", "term", "status", "provider", "teacher",
         "created_at", "decided_at",
     )
-    list_filter = ("status", "provider", "term")
+    list_filter = ("status", "provider", "session", "term")
     search_fields = (
         "student__student_id", "student__full_name",
-        "suggestion_text", "approved_text",
+        "suggestion_text", "approved_text", "session", "term",
     )
     autocomplete_fields = ("student", "teacher")
     readonly_fields = ("created_at", "updated_at")

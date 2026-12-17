@@ -5,6 +5,31 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- Term/session support: optional `term`/`session` on core `Student`
+  and CSV import/export (backward compatible), `session` field on
+  Django `Score`/`CommentApproval` with migration `0002_session`.
+- Class broadsheet (`eduassess.broadsheet`): students x subjects
+  matrix as data, CSV, and HTML; missing subjects are blank, never 0.
+- Subject analytics (mean/median/pass rate/grade-band distribution)
+  and student progress across terms (deltas, trend from real
+  averages only).
+- Bulk report cards (`eduassess.bulk`): ZIP of PDFs containing only
+  teacher-approved comments, with a `manifest.json` listing skipped
+  students and reasons. CLI `bulk-reports`; Django download button.
+- Staff-authenticated JSON API (no DRF): `api/results/`,
+  `api/broadsheet/`, `api/analytics/`; broadsheet and analytics
+  pages in Django.
+- Runnable demo project in `examples/django_demo/` with idempotent
+  synthetic `seed_demo` command.
+- CLI `broadsheet` and `analytics` subcommands.
+- Documentation: `docs/broadsheet-and-analytics.md`, `docs/api.md`.
+
+### Changed
+- Version bumped to 0.3.0.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

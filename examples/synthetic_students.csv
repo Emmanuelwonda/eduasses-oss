@@ -1,7 +1,7 @@
-student_id,name,class_name,subject,ca_score,exam_score,ca_max,exam_max
-SYN-001,Synthetic Student One,Demo Class,Mathematics,34,48,40,60
-SYN-001,Synthetic Student One,Demo Class,English,30,44,40,60
-SYN-001,Synthetic Student One,Demo Class,Science,36,50,40,60
-SYN-002,Synthetic Student Two,Demo Class,Mathematics,18,25,40,60
-SYN-002,Synthetic Student Two,Demo Class,English,24,33,40,60
-SYN-002,Synthetic Student Two,Demo Class,Science,20,28,40,60
+student_id,name,class_name,subject,ca_score,exam_score,ca_max,exam_max,term,session
+SYN-001,Synthetic Student One,Demo Class,Mathematics,34,48,40,60,Demo Term,Demo Session
+SYN-001,Synthetic Student One,Demo Class,English,30,44,40,60,Demo Term,Demo Session
+SYN-001,Synthetic Student One,Demo Class,Science,36,50,40,60,Demo Term,Demo Session
+SYN-002,Synthetic Student Two,Demo Class,Mathematics,18,25,40,60,Demo Term,Demo Session
+SYN-002,Synthetic Student Two,Demo Class,English,24,33,40,60,Demo Term,Demo Session
+SYN-002,Synthetic Student Two,Demo Class,Science,20,28,40,60,Demo Term,Demo Session

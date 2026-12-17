@@ -89,6 +89,10 @@ class Student:
     name: str
     class_name: str = ""
     scores: list[SubjectScore] = field(default_factory=list)
+    # Keyword-only so existing positional construction is unchanged. The
+    # same student_id in a different term/session is a separate record.
+    term: str = field(default="", kw_only=True)
+    session: str = field(default="", kw_only=True)
 
     def __post_init__(self) -> None:
         if not self.student_id.strip() or not self.name.strip():

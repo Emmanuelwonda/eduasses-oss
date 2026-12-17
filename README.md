@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.2.0). It is built
+> **Honest status:** this is a new project (v0.3.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -32,21 +32,35 @@ provider. EduAssess takes the opposite approach:
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
 
-## What's in v0.2
+## What's in v0.3
 
-- **Django app layer** (`eduassess_django`, optional `django` extra):
-  models, admin, and staff views for CSV import, results, the AI
-  comment approve flow, and report PDFs. See
-  [docs/django.md](docs/django.md).
-- **PDF report cards** (`eduassess.pdf_report.render_report_card_pdf`)
-  alongside the print-ready HTML renderer, with the same
-  teacher-approval gate.
-- **Expanded evaluation dataset**: the harness now runs on 20
-  synthetic cases (still synthetic data, mock provider by default).
-- **Documentation**: [quickstart](docs/quickstart.md),
-  [AI safety](docs/ai-safety.md), and [Django integration](docs/django.md).
+- **Term/session support** in the core models and CSV format
+  (optional `term,session` columns; older CSV files still import),
+  and a `session` field in Django (migration `0002`).
+- **Class broadsheet** — students × subjects matrix as data, CSV, or
+  HTML (`eduassess.broadsheet`), plus broadsheet page and JSON API in
+  Django. A subject not taken is blank, never a zero.
+- **Subject analytics** — count, mean, median, min/max, pass rate,
+  and grade-band distribution per subject; **student progress**
+  across terms (deltas and a trend label from real averages only).
+- **Bulk report cards** — a ZIP of PDFs for a whole class
+  (`eduassess.bulk`, CLI `bulk-reports`, Django download button).
+  Only teacher-approved comments are included; everyone else is
+  listed with the reason in `manifest.json` inside the ZIP.
+- **JSON API** (staff-authenticated, no DRF): `api/results/`,
+  `api/broadsheet/`, `api/analytics/`. See [docs/api.md](docs/api.md).
+- **Runnable demo project** in
+  [examples/django_demo](examples/django_demo/README.md):
+  `pip install django`, migrate, `seed_demo` (synthetic data only),
+  runserver.
+- CLI gains `broadsheet`, `analytics`, and `bulk-reports`
+  subcommands. See
+  [docs/broadsheet-and-analytics.md](docs/broadsheet-and-analytics.md).
 
-The core remains zero-dependency; Django is only needed for the app layer.
+From v0.2: Django app layer (`eduassess_django`), PDF report cards
+with the teacher-approval gate, and a 20-case synthetic evaluation
+harness. The core remains zero-dependency; Django is only needed for
+the app layer.
 
 ## Install
 
@@ -125,12 +139,19 @@ own provider before trusting it with real comments, and see
   invented-score rejection, audit trail, eval limits, data handling.
 - [Django integration](docs/django.md) — installing `eduassess_django`,
   URLs, admin, views, permissions, settings.
+- [Broadsheet & analytics](docs/broadsheet-and-analytics.md) —
+  term/session, broadsheet, subject analytics, progress, bulk ZIP.
+- [JSON API](docs/api.md) — staff-authenticated results, broadsheet,
+  and analytics endpoints; demo project walkthrough.
 
 ## Roadmap
 
 - [x] Django reusable app layer (models, admin, views) over this core
 - [x] PDF report cards
 - [x] Expanded synthetic evaluation dataset
+- [x] Term/session, class broadsheet, subject analytics, progress
+- [x] Bulk report-card ZIP (teacher-approved comments only)
+- [x] Staff JSON API and runnable Django demo project
 - [ ] Real-provider evaluation run with published results
 - [ ] Pilot feedback from teachers/schools trying it on synthetic or
       their own data, and fixes from that feedback

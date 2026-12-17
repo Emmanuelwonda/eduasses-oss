@@ -4,7 +4,8 @@ Include from a host project, e.g.::
 
     path("eduassess/", include("eduassess_django.urls"))
 
-All views are staff-only; see ``views.staff_required``.
+All views are staff-only; see ``views.staff_required`` (HTML) and
+``views.api_staff_required`` (JSON API, 403 JSON instead of a redirect).
 """
 from django.urls import path
 
@@ -15,6 +16,12 @@ app_name = "eduassess"
 urlpatterns = [
     path("", views.results_list, name="results"),
     path("import/", views.csv_import, name="csv_import"),
+    path("broadsheet/", views.broadsheet_page, name="broadsheet"),
+    path("analytics/", views.analytics_page, name="analytics"),
+    path("broadsheet/bulk-reports.zip", views.bulk_report_zip, name="bulk_report_zip"),
+    path("api/results/", views.api_results, name="api_results"),
+    path("api/broadsheet/", views.api_broadsheet, name="api_broadsheet"),
+    path("api/analytics/", views.api_analytics, name="api_analytics"),
     path("students/<int:pk>/", views.student_detail, name="student_detail"),
     path(
         "students/<int:pk>/generate-comment/",

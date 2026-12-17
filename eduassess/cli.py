@@ -1,14 +1,18 @@
-"""Command line: python -m eduassess demo | eval"""
+"""Command line: python -m eduassess demo | eval | broadsheet | analytics | bulk-reports"""
 from __future__ import annotations
 
 import argparse
 import json
+import sys
+from pathlib import Path
 
-from .ai import CommentWorkflow, MockProvider
-from .csv_io import export_results_csv
+from .ai import AuditRecord, CommentWorkflow, MockProvider
+from .broadsheet import export_broadsheet_csv, subject_analytics
+from .bulk import BulkEntry, build_bulk_report_zip
+from .csv_io import export_results_csv, import_students_csv
 from .evaluation import format_summary, run_evaluation, synthetic_students
-from .gradebook import class_summary, rank_students
-from .models import GradingConfig
+from .gradebook import StudentResult, class_summary, rank_students
+from .models import GradingConfig, Student
 from .pdf_report import render_report_card_pdf
 from .report import render_report_card_html
 
@@ -37,20 +41,167 @@ def demo() -> str:
                                  term="Demo Term", scores=top_scores)
     lines.append(f"Report card PDF rendered: {len(pdf)} bytes")
     lines.append(f"Results CSV rows: {len(export_results_csv(results).splitlines())}")
+    broadsheet_lines = export_broadsheet_csv(results).splitlines()
+    lines.append(f"Broadsheet CSV rows (synthetic): {len(broadsheet_lines)}")
+    analytics = subject_analytics(results, config)
+    lines.append(f"Subject analytics (synthetic): {len(analytics)} subjects; "
+                 f"Mathematics: {analytics.get('Mathematics')}")
     return "\n".join(lines)
+
+
+def _load_students(path: str, term: str | None) -> list[Student]:
+    students = import_students_csv(Path(path).read_text(encoding="utf-8"))
+    if term is not None:
+        students = [s for s in students if s.term == term]
+    return students
+
+
+def _load_results(path: str, term: str | None) -> list[StudentResult]:
+    return rank_students(_load_students(path, term), GradingConfig())
+
+
+def _teacher_supplied_workflow(result: StudentResult, entry: object,
+                               student_id: str) -> CommentWorkflow:
+    """Build an approved workflow from teacher-supplied approved text.
+
+    This is NOT an AI suggestion: the text and the approving teacher come
+    from the comments JSON file, and the audit record says so
+    (``teacher_supplied_approved``). Anything malformed raises ValueError
+    rather than silently producing an unapproved or unattributed PDF.
+    """
+    if not isinstance(entry, dict):
+        raise ValueError(
+            f"comments entry for {student_id!r} must be an object with "
+            '"approved_text" and "teacher"'
+        )
+    text = entry.get("approved_text")
+    teacher = entry.get("teacher")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError(
+            f"comments entry for {student_id!r} needs a non-empty "
+            '"approved_text"'
+        )
+    if not isinstance(teacher, str) or not teacher.strip():
+        raise ValueError(
+            f"comments entry for {student_id!r} needs a non-empty "
+            '"teacher" (the approving teacher must be identified)'
+        )
+    workflow = CommentWorkflow(result)
+    workflow.approved_text = text.strip()
+    workflow.status = "approved"
+    workflow.audit.append(
+        AuditRecord("teacher_supplied_approved", teacher.strip(), text.strip())
+    )
+    return workflow
+
+
+def _bulk_reports(args: argparse.Namespace) -> int:
+    students = _load_students(args.input, None)
+    if args.term and any(s.term for s in students):
+        # CSV carries terms: --term selects that term (and labels PDFs).
+        # With a term-less CSV, --term is just the label printed/manifested.
+        students = [s for s in students if s.term == args.term]
+    results = rank_students(students, GradingConfig())
+    scores_by_key = {(s.student_id, s.term, s.session): s.scores
+                     for s in students}
+
+    comments: dict = {}
+    if args.comments_json:
+        try:
+            comments = json.loads(
+                Path(args.comments_json).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: cannot read comments JSON: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(comments, dict):
+            print("error: comments JSON must map student_id to "
+                  '{"approved_text": ..., "teacher": ...}', file=sys.stderr)
+            return 2
+
+    entries: list[BulkEntry] = []
+    try:
+        for result in results:
+            workflow = None
+            if result.student_id in comments:
+                workflow = _teacher_supplied_workflow(
+                    result, comments[result.student_id], result.student_id)
+            entries.append(BulkEntry(
+                result, workflow,
+                scores=scores_by_key.get(
+                    (result.student_id, result.term, result.session)),
+            ))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    zip_bytes, manifest = build_bulk_report_zip(
+        entries, school_name=args.school, term=args.term)
+    Path(args.output).write_bytes(zip_bytes)
+
+    known_ids = {r.student_id for r in results}
+    unknown = sorted(set(comments) - known_ids)
+    if args.comments_json:
+        print("Teacher-supplied approved comments from "
+              f"{args.comments_json}: only listed students received PDFs.")
+    else:
+        print("No comments JSON supplied: no student has a "
+              "teacher-approved comment, so no PDFs were included.")
+    if unknown:
+        print(f"Comments for unknown student_id(s) ignored: {unknown}")
+    print(f"Included: {len(manifest['included'])}")
+    print(f"Skipped: {len(manifest['skipped'])}")
+    print(f"Wrote {args.output} ({len(zip_bytes)} bytes)")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="eduassess")
-    parser.add_argument("command", choices=["demo", "eval"])
-    parser.add_argument("--json", action="store_true", help="eval: print JSON summary")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    subparsers.add_parser("demo", help="synthetic demo (mock AI provider)")
+
+    eval_parser = subparsers.add_parser("eval", help="synthetic/mock evaluation")
+    eval_parser.add_argument("--json", action="store_true",
+                             help="print JSON summary")
+
+    for name, help_text in (
+        ("broadsheet", "print broadsheet CSV for a students CSV"),
+        ("analytics", "print subject analytics JSON for a students CSV"),
+    ):
+        sub = subparsers.add_parser(name, help=help_text)
+        sub.add_argument("--input", required=True, help="students CSV file")
+        sub.add_argument("--term", default=None,
+                         help="only include students with this term")
+
+    bulk_parser = subparsers.add_parser(
+        "bulk-reports", help="write a ZIP of teacher-approved report PDFs")
+    bulk_parser.add_argument("--input", required=True, help="students CSV file")
+    bulk_parser.add_argument("--output", required=True, help="output ZIP file")
+    bulk_parser.add_argument(
+        "--comments-json", default=None,
+        help='JSON mapping student_id to {"approved_text": ..., '
+             '"teacher": ...}; only those students get PDFs')
+    bulk_parser.add_argument("--school", default="School", help="school name")
+    bulk_parser.add_argument(
+        "--term", default="",
+        help="term label for PDFs/manifest; when the CSV carries term "
+             "values, also only include students with this term")
+
     args = parser.parse_args(argv)
     if args.command == "demo":
         print(demo())
-    else:
+    elif args.command == "eval":
         summary = run_evaluation()
         print(json.dumps(summary, indent=2) if args.json else format_summary(summary))
         return 0 if summary["passed"] == summary["cases"] else 1
+    elif args.command == "broadsheet":
+        print(export_broadsheet_csv(_load_results(args.input, args.term)),
+              end="")
+    elif args.command == "analytics":
+        print(json.dumps(subject_analytics(
+            _load_results(args.input, args.term)), indent=2, sort_keys=True))
+    elif args.command == "bulk-reports":
+        return _bulk_reports(args)
     return 0
 
 

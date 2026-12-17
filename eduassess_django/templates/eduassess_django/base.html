@@ -19,6 +19,8 @@
 <body>
   <nav>
     <a href="{% url 'eduassess:results' %}">Results</a>
+    <a href="{% url 'eduassess:broadsheet' %}">Broadsheet</a>
+    <a href="{% url 'eduassess:analytics' %}">Analytics</a>
     <a href="{% url 'eduassess:csv_import' %}">Import CSV</a>
   </nav>
   {% if messages %}

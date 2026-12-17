@@ -42,6 +42,8 @@ class StudentResult:
     subjects: tuple[SubjectResult, ...]
     average: float
     position: int | None = None
+    term: str = ""
+    session: str = ""
 
 
 def student_result(student: Student, config: GradingConfig) -> StudentResult:
@@ -50,7 +52,8 @@ def student_result(student: Student, config: GradingConfig) -> StudentResult:
         for s in student.scores
     )
     average = round(sum(s.total for s in subjects) / len(subjects), 2) if subjects else 0.0
-    return StudentResult(student.student_id, student.name, student.class_name, subjects, average)
+    return StudentResult(student.student_id, student.name, student.class_name, subjects, average,
+                         term=student.term, session=student.session)
 
 
 def rank_students(students: list[Student], config: GradingConfig) -> list[StudentResult]:
@@ -69,6 +72,7 @@ def rank_students(students: list[Student], config: GradingConfig) -> list[Studen
             StudentResult(
                 result.student_id, result.name, result.class_name,
                 result.subjects, result.average, position,
+                term=result.term, session=result.session,
             )
         )
     return ranked

@@ -1,0 +1,58 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Broadsheet - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Broadsheet &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>
+          {{ school_class }}
+        </option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+
+<table>
+  <tr>
+    <th>Position</th><th>Student</th><th>ID</th><th>Class</th>
+    {% for subject in subjects %}<th>{{ subject }}</th>{% endfor %}
+    <th>Total</th><th>Average</th>
+  </tr>
+  {% for entry in rows %}
+    <tr>
+      <td>{{ entry.row.position|default:"-" }}</td>
+      <td>{{ entry.row.name }}</td>
+      <td>{{ entry.row.student_id }}</td>
+      <td>{{ entry.row.class_name }}</td>
+      {% for cell in entry.cells %}
+        <td>{% if cell.score is not None %}{{ cell.score }}{% if cell.grade %} ({{ cell.grade }}){% endif %}{% else %}-{% endif %}</td>
+      {% endfor %}
+      <td>{{ entry.row.total }}</td>
+      <td>{{ entry.row.average }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No students yet. <a href="{% url 'eduassess:csv_import' %}">Import a CSV</a>.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Bulk report cards (ZIP)</h2>
+<p>
+  Downloads one PDF report card per student whose comment a teacher has
+  approved for this term/session. Students without an approved comment
+  get no PDF; they are listed in the manifest inside the ZIP instead.
+</p>
+<form method="post" action="{% url 'eduassess:bulk_report_zip' %}">
+  {% csrf_token %}
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <input type="hidden" name="class_id" value="{{ selected_class_id|default:'' }}">
+  <button type="submit">Download approved report cards (ZIP)</button>
+</form>
+{% endblock %}

@@ -18,10 +18,16 @@ class CSVImportForm(forms.Form):
         label="Scores CSV",
         help_text=(
             "Columns: student_id,name,class_name,subject,ca_score,"
-            "exam_score,ca_max,exam_max (ca_max/exam_max optional)."
+            "exam_score,ca_max,exam_max,term,session (ca_max/exam_max/"
+            "term/session optional; CSV term/session win over the "
+            "fallback values below)."
         ),
     )
-    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    term = forms.CharField(label="Fallback term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(
+        label="Fallback session", max_length=20, required=False, initial="",
+        help_text='e.g. "2026/2027". Leave blank if unspecified.',
+    )
 
     def clean_csv_file(self):
         upload = self.cleaned_data["csv_file"]
@@ -35,14 +41,21 @@ class CSVImportForm(forms.Form):
     def clean_term(self):
         return services.normalise_term(self.cleaned_data["term"])
 
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
+
 
 class GenerateCommentForm(forms.Form):
     """Request an AI comment suggestion for a term (teacher-gated)."""
 
     term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False, initial="")
 
     def clean_term(self):
         return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
 
 
 class CommentDecisionForm(forms.Form):

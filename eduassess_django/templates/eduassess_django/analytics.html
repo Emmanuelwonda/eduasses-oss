@@ -1,0 +1,46 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Analytics - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Subject analytics &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>
+          {{ school_class }}
+        </option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+
+<table>
+  <tr>
+    <th>Subject</th><th>Students</th><th>Mean</th><th>Median</th>
+    <th>Lowest</th><th>Highest</th><th>Pass rate</th><th>Grade distribution</th>
+  </tr>
+  {% for stats in analytics_rows %}
+    <tr>
+      <td>{{ stats.subject }}</td>
+      <td>{{ stats.count }}</td>
+      <td>{{ stats.mean }}</td>
+      <td>{{ stats.median }}</td>
+      <td>{{ stats.minimum }}</td>
+      <td>{{ stats.maximum }}</td>
+      <td>{{ stats.pass_rate }}</td>
+      <td>
+        {% for grade, count in stats.distribution_items %}
+          {{ grade }}: {{ count }}{% if not forloop.last %}; {% endif %}
+        {% empty %}-{% endfor %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">No scores recorded for this term/session yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
