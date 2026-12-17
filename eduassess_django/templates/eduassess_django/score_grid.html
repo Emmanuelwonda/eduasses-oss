@@ -1,0 +1,85 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Score entry grid - EduAssess{% endblock %}
+{% block content %}
+<h1>Score entry grid</h1>
+<p>
+  Pick a class, subject, term and session, then type CA and exam marks.
+  Blank cells are left unchanged &mdash; blank is never treated as zero.
+  For a new score, enter both CA and exam. Valid rows save even when
+  other rows have errors; every error is listed by student and field.
+  Maximums: CA {{ ca_max|floatformat:"-2" }}, exam {{ exam_max|floatformat:"-2" }}
+  (from <a href="{% url 'eduassess:school_settings' %}">school settings</a>).
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id" required>
+      <option value="">Choose a class</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class and school_class.pk == selected_class.pk %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Subject
+    <select name="subject_id" required>
+      <option value="">Choose a subject</option>
+      {% for subject in subjects %}
+        <option value="{{ subject.pk }}"{% if selected_subject and subject.pk == selected_subject.pk %} selected{% endif %}>{{ subject.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show grid</button>
+</form>
+
+{% if report and report.errors %}
+<h2>Cell errors ({{ report.errors|length }})</h2>
+<p>These rows were not saved. Fix the cells and save again; rows that
+   saved are already stored.</p>
+<ul>
+  {% for error in report.errors %}
+  <li>{{ error.name }} ({{ error.student_id }}), {{ error.field|upper }}: {{ error.message }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if selected_class and selected_subject %}
+<h2>{{ selected_class }} &middot; {{ selected_subject.name }} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="class_id" value="{{ selected_class.pk }}">
+  <input type="hidden" name="subject_id" value="{{ selected_subject.pk }}">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <table>
+    <tr>
+      <th>Student</th><th>ID</th>
+      <th>CA (max {{ ca_max|floatformat:"-2" }})</th>
+      <th>Exam (max {{ exam_max|floatformat:"-2" }})</th>
+    </tr>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.name }}{% if not row.is_active %} (inactive){% endif %}</td>
+      <td>{{ row.student_id }}</td>
+      <td>
+        <label class="visually-hidden" for="ca-{{ row.student_pk }}">CA score for {{ row.name }}</label>
+        <input id="ca-{{ row.student_pk }}" type="text" inputmode="decimal"
+               name="ca_{{ row.student_pk }}" value="{{ row.ca_value }}"
+               autocomplete="off" size="6">
+      </td>
+      <td>
+        <label class="visually-hidden" for="exam-{{ row.student_pk }}">Exam score for {{ row.name }}</label>
+        <input id="exam-{{ row.student_pk }}" type="text" inputmode="decimal"
+               name="exam_{{ row.student_pk }}" value="{{ row.exam_value }}"
+               autocomplete="off" size="6">
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="4">No students in this class yet.</td></tr>
+    {% endfor %}
+  </table>
+  {% if rows %}<button type="submit">Save scores</button>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

@@ -19,6 +19,12 @@
   <button type="submit">Show</button>
 </form>
 
+<p>
+  <a href="{% url 'eduassess:broadsheet_xlsx' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}{% if selected_class_id %}&amp;class_id={{ selected_class_id }}{% endif %}">Download broadsheet (.xlsx)</a>
+  &middot;
+  <a href="{% url 'eduassess:results_xlsx' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}{% if selected_class_id %}&amp;class_id={{ selected_class_id }}{% endif %}">Download results (.xlsx)</a>
+</p>
+
 <table>
   <tr>
     <th>Position</th><th>Student</th><th>ID</th><th>Class</th>

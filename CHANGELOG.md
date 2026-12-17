@@ -5,6 +5,40 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+### Added
+- Core `eduassess.xlsx_io`: zero-dependency `.xlsx` write/read
+  (stdlib zip+XML, inline/shared strings, deterministic bytes,
+  sheet selection, zip-bomb and DOCTYPE guards). Formulas are
+  never executed — cached values only, uncached formulas rejected.
+  `import_students_xlsx`/`validate_students_xlsx` reuse CSV
+  validation with spreadsheet row numbers;
+  `export_students_xlsx`/`export_results_xlsx`/
+  `export_broadsheet_xlsx` mirror the CSV exports (missing subject
+  is a blank cell, never 0). Verified readable by openpyxl and
+  LibreOffice, and reads their output.
+- Score entry grid (`score-grid/`): class+subject+term CA/exam
+  entry for all students at once, per-cell validation, blank =
+  unchanged (never zero), partial save with error summary, one
+  audit entry per batch. Staff-only, CSRF, plain HTML.
+- `results.xlsx`/`broadsheet.xlsx` downloads; import page accepts
+  `.xlsx` with CSV-identical dry-run/errors.
+- Backup/restore: versioned JSON (`schema_version: 1`) export via
+  staff page and `export_backup`/`import_backup` commands.
+  Secrets excluded entirely (API keys, guardian token hashes,
+  notification recipients, user accounts) and named in the
+  payload `excluded` list. Restore dry-runs with created/updated/
+  conflict/error report, applies idempotently by natural keys.
+- Audit log viewer (`audit/`, filter action/actor/date) + CSV
+  export; `api/health/` (version, `db_ok`, `ai_configured`
+  presence-only, counts) behind staff/API-key auth.
+- Database-backed school settings (migration `0006`): weighting,
+  CA/exam maxima, grade bands, domain traits, promotion rules
+  with shared validation; resolution DB → Django settings → core
+  defaults, unchanged behaviour when no row exists.
+- `docs/data-portability.md`.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

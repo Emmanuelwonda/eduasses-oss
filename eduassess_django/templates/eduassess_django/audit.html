@@ -1,0 +1,39 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Audit log - EduAssess{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p>Imports, score-grid saves, comment decisions, settings changes,
+   backup restores and other staff actions. Newest first, up to 200 rows.</p>
+
+<form method="get">
+  <label>Action
+    <select name="action">
+      <option value="">All actions</option>
+      {% for action in actions %}
+        <option value="{{ action }}"{% if action == selected_action %} selected{% endif %}>{{ action }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Actor contains <input type="text" name="actor" value="{{ form.actor.value|default:'' }}"></label>
+  <label>From <input type="date" name="date_from" value="{{ form.date_from.value|default:'' }}"></label>
+  <label>To <input type="date" name="date_to" value="{{ form.date_to.value|default:'' }}"></label>
+  <button type="submit">Filter</button>
+</form>
+{% if form.errors %}<p><strong>Invalid filters:</strong> {{ form.errors }}</p>{% endif %}
+<p><a href="{% url 'eduassess:audit_csv' %}{% if query_string %}?{{ query_string }}{% endif %}">Download these entries as CSV</a> (up to 5,000 rows).</p>
+
+<table>
+  <tr><th>When</th><th>Action</th><th>Actor</th><th>Student</th><th>Detail</th></tr>
+  {% for entry in entries %}
+  <tr>
+    <td>{{ entry.created_at }}</td>
+    <td>{{ entry.action }}</td>
+    <td>{{ entry.actor_label|default:"system" }}</td>
+    <td>{% if entry.student %}{{ entry.student.student_id }}{% else %}-{% endif %}</td>
+    <td>{{ entry.detail }}</td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="5">No audit entries match these filters.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

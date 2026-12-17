@@ -1,0 +1,22 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}School settings - EduAssess{% endblock %}
+{% block content %}
+<h1>School settings</h1>
+<p>
+  Currently in effect from: <strong>{{ source }}</strong>
+  {% if stored %}(stored settings{% if updated_at %}, last updated {{ updated_at }}{% endif %}){% else %}(nothing stored yet &mdash; saving this page stores these values and they then win over server settings and defaults){% endif %}.
+</p>
+<p>
+  CA weight + exam weight must equal 100. Grade bands are JSON,
+  highest band first, no overlaps, within 0&ndash;100; the shipped
+  bands are examples only &mdash; set your school's own. Blank JSON
+  falls back (server settings, then core defaults/examples) for that
+  piece. Maximums are what the
+  <a href="{% url 'eduassess:score_grid' %}">score grid</a> accepts.
+</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Save school settings</button>
+</form>
+{% endblock %}

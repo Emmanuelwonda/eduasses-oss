@@ -14,6 +14,8 @@
     .messages .success { border-color: #070; }
     nav a { margin-right: 1rem; }
     textarea { width: 100%; max-width: 40rem; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px;
+      overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -22,7 +24,11 @@
     <a href="{% url 'eduassess:results' %}">Results</a>
     <a href="{% url 'eduassess:broadsheet' %}">Broadsheet</a>
     <a href="{% url 'eduassess:analytics' %}">Analytics</a>
-    <a href="{% url 'eduassess:csv_import' %}">Import CSV</a>
+    <a href="{% url 'eduassess:score_grid' %}">Score grid</a>
+    <a href="{% url 'eduassess:csv_import' %}">Import CSV/XLSX</a>
+    <a href="{% url 'eduassess:audit_log' %}">Audit log</a>
+    <a href="{% url 'eduassess:backup' %}">Backup</a>
+    <a href="{% url 'eduassess:school_settings' %}">School settings</a>
     <a href="{% url 'eduassess:outbox' %}">Outbox</a>
     <a href="{% url 'eduassess:api_keys' %}">API keys</a>
   </nav>

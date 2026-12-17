@@ -33,13 +33,14 @@ from eduassess.report import render_report_card_html
 
 from . import services
 from .forms import (
-    ApiKeyForm, AttendanceForm, CommentDecisionForm, CSVImportForm,
-    DomainRatingForm, GenerateCommentForm, GuardianLinkForm,
-    NotificationForm, PromotionFinalizeForm, RemarkForm,
+    ApiKeyForm, AttendanceForm, AuditFilterForm, BackupRestoreForm,
+    CommentDecisionForm, CSVImportForm, DomainRatingForm,
+    GenerateCommentForm, GuardianLinkForm, NotificationForm,
+    PromotionFinalizeForm, RemarkForm, SchoolSettingsForm,
 )
 from .models import (
     Attendance, CommentApproval, DomainRating, PromotionDecision, Remark,
-    SchoolClass, Student,
+    SchoolClass, Student, Subject,
 )
 
 
@@ -148,25 +149,60 @@ def student_detail(request, pk):
 
 @staff_required
 def csv_import(request):
-    """Import students/scores from an uploaded core-format CSV."""
+    """Import students/scores from an uploaded CSV or XLSX file.
+
+    Both formats carry the core columns and share validation/errors;
+    XLSX is detected by extension or ZIP magic bytes and parsed by
+    ``eduassess.xlsx_io`` (dry-run report identical in shape to CSV).
+    """
     if request.method == "POST":
         form = CSVImportForm(request.POST, request.FILES)
         if form.is_valid():
             term = form.cleaned_data["term"]
             session = form.cleaned_data.get("session", "")
+            upload = form.cleaned_data["csv_file"]
             try:
-                text = services.decode_csv_upload(form.cleaned_data["csv_file"].read())
-                if form.cleaned_data.get("dry_run"):
-                    report = services.dry_run_csv(text)
-                    return render(
-                        request,
-                        "eduassess_django/import.html",
-                        {"form": form, "dry_run_report": report},
+                raw = upload.read()
+                if services.is_xlsx_upload(upload.name, raw):
+                    try:
+                        from eduassess.xlsx_io import import_students_xlsx
+                    except ImportError:
+                        form.add_error(
+                            "csv_file",
+                            "XLSX import is not available in this "
+                            "installation (eduassess.xlsx_io is "
+                            "missing). Upload the same columns as CSV.",
+                        )
+                        return render(
+                            request, "eduassess_django/import.html",
+                            {"form": form},
+                        )
+                    if form.cleaned_data.get("dry_run"):
+                        report = services.dry_run_xlsx(raw)
+                        return render(
+                            request,
+                            "eduassess_django/import.html",
+                            {"form": form, "dry_run_report": report},
+                        )
+                    core_students = import_students_xlsx(raw)
+                    counts = services.import_core_students(
+                        core_students, term=term, actor=request.user,
+                        session=session, source="xlsx",
                     )
-                core_students = import_students_csv(text)
-                counts = services.import_core_students(
-                    core_students, term=term, actor=request.user, session=session
-                )
+                else:
+                    text = services.decode_csv_upload(raw)
+                    if form.cleaned_data.get("dry_run"):
+                        report = services.dry_run_csv(text)
+                        return render(
+                            request,
+                            "eduassess_django/import.html",
+                            {"form": form, "dry_run_report": report},
+                        )
+                    core_students = import_students_csv(text)
+                    counts = services.import_core_students(
+                        core_students, term=term, actor=request.user,
+                        session=session,
+                    )
             except ValueError as exc:
                 form.add_error("csv_file", str(exc))
             else:
@@ -1706,5 +1742,359 @@ def outbox(request):
             "session": session,
             "notifications": notifications,
             "unavailable": pending is None,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# v0.7: score-entry grid, XLSX downloads, backup/restore, audit viewer,
+# health check, school settings page
+# ---------------------------------------------------------------------------
+
+def _selected_class_subject(request, source="GET"):
+    """(school_class, subject) from class_id/subject_id, or (None, None)."""
+    data = request.GET if source == "GET" else request.POST
+    school_class = subject = None
+    raw_class = (data.get("class_id") or "").strip()
+    raw_subject = (data.get("subject_id") or "").strip()
+    if raw_class.isdigit():
+        school_class = SchoolClass.objects.filter(pk=int(raw_class)).first()
+    if raw_subject.isdigit():
+        subject = Subject.objects.filter(pk=int(raw_subject)).first()
+    return school_class, subject
+
+
+@staff_required
+def score_grid(request):
+    """Score-entry grid: one class + subject + term/session (staff).
+
+    GET shows every student in the class with CA/exam inputs
+    prefilled from stored scores. POST saves valid rows, reports
+    each invalid cell by student and field, and treats blank cells
+    as "leave unchanged" -- never zero (see
+    ``services.save_score_grid``). Plain HTML table, labelled inputs,
+    natural tab order for keyboard entry.
+    """
+    report = None
+    submitted = {}
+    if request.method == "POST":
+        term, session = _term_from(request, "POST"), _session_from(request, "POST")
+        school_class, subject = _selected_class_subject(request, "POST")
+        submitted = request.POST
+        if school_class is None or subject is None:
+            messages.error(
+                request, "Choose a class and a subject before saving."
+            )
+        else:
+            report = services.save_score_grid(
+                school_class, subject, term, session, request.POST,
+                actor=request.user,
+            )
+            if report["errors"]:
+                messages.error(
+                    request,
+                    f"Saved {report['saved']} score(s); "
+                    f"{len(report['errors'])} cell error(s) below -- "
+                    "those rows were not saved.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Saved {report['saved']} score(s) for "
+                    f"{subject.name} ({term}); "
+                    f"{report['skipped']} blank row(s) skipped.",
+                )
+    else:
+        term, session = _term_from(request), _session_from(request)
+        school_class, subject = _selected_class_subject(request)
+    rows = []
+    ca_max, exam_max = services.score_maximums()
+    if school_class is not None and subject is not None:
+        rows = services.score_grid_rows(school_class, subject, term, session)
+        if request.method == "POST":
+            # Keep what staff typed on screen (especially error rows)
+            # instead of silently replacing it with stored values.
+            for row in rows:
+                row["ca_value"] = submitted.get(
+                    f"ca_{row['student_pk']}", row["ca_value"]
+                )
+                row["exam_value"] = submitted.get(
+                    f"exam_{row['student_pk']}", row["exam_value"]
+                )
+    return render(
+        request,
+        "eduassess_django/score_grid.html",
+        {
+            "term": term,
+            "session": session,
+            "classes": SchoolClass.objects.all(),
+            "subjects": Subject.objects.all(),
+            "selected_class": school_class,
+            "selected_subject": subject,
+            "rows": rows,
+            "report": report,
+            "ca_max": ca_max,
+            "exam_max": exam_max,
+        },
+    )
+
+
+def _xlsx_download(rows, sheet_name, filename):
+    """XLSX attachment via the core writer, or an honest 503."""
+    try:
+        from eduassess.xlsx_io import write_xlsx
+    except ImportError:
+        return HttpResponse(
+            "XLSX download is not available in this installation "
+            "(eduassess.xlsx_io is missing).",
+            status=503,
+            content_type="text/plain; charset=utf-8",
+        )
+    response = HttpResponse(
+        write_xlsx(rows, sheet_name=sheet_name),
+        content_type=services.XLSX_CONTENT_TYPE,
+    )
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _download_filename(stem, term, session, extension):
+    period = f"{session}-{term}" if session else term
+    return f"{stem}-{period}.{extension}".replace(" ", "-").replace("/", "-")
+
+
+@staff_required
+def broadsheet_xlsx(request):
+    """GET broadsheet.xlsx?term=&session=&class_id= -- staff download."""
+    term, session, class_id = _filters(request)
+    results = services.ranked_results(
+        term, school_class_id=class_id, session=session
+    )
+    return _xlsx_download(
+        services.broadsheet_xlsx_rows(results),
+        "Broadsheet",
+        _download_filename("broadsheet", term, session, "xlsx"),
+    )
+
+
+@staff_required
+def results_xlsx(request):
+    """GET results.xlsx?term=&session=&class_id= -- staff download."""
+    term, session, class_id = _filters(request)
+    results = services.ranked_results(
+        term, school_class_id=class_id, session=session
+    )
+    return _xlsx_download(
+        services.results_xlsx_rows(results),
+        "Results",
+        _download_filename("results", term, session, "xlsx"),
+    )
+
+
+@staff_required
+def backup_page(request):
+    """Backup download + two-step restore (dry-run, then confirm).
+
+    The restore file is re-uploaded for the apply step; nothing is
+    stashed server-side between steps. Backups never contain API
+    keys, guardian token hashes or notification recipients (see
+    ``services.BACKUP_EXCLUDED``).
+    """
+    report = None
+    if request.method == "POST":
+        form = BackupRestoreForm(request.POST, request.FILES)
+        if form.is_valid():
+            import json
+
+            raw = form.cleaned_data["backup_file"].read()
+            try:
+                data = json.loads(raw.decode("utf-8-sig"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                form.add_error(
+                    "backup_file", f"Not a valid backup JSON file: {exc}"
+                )
+            else:
+                apply = form.cleaned_data["action"] == "apply"
+                report = services.import_backup(
+                    data, dry_run=not apply, actor=request.user
+                )
+                if apply and not report["errors"]:
+                    messages.success(
+                        request,
+                        "Backup restore applied: created "
+                        f"{report['created_total']}, updated "
+                        f"{report['updated_total']}.",
+                    )
+                elif apply:
+                    messages.error(
+                        request,
+                        "Restore applied with errors -- valid records "
+                        "were restored; see the report below.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        "Dry run complete: nothing was changed. "
+                        "Review the report, then re-upload the same "
+                        "file with the confirmation ticked to apply.",
+                    )
+    else:
+        form = BackupRestoreForm()
+    return render(
+        request,
+        "eduassess_django/backup.html",
+        {
+            "form": form,
+            "report": report,
+            "excluded": services.BACKUP_EXCLUDED,
+            "report_sections": (
+                [
+                    {
+                        "section": section,
+                        "created": report["created"].get(section, 0),
+                        "updated": report["updated"].get(section, 0),
+                    }
+                    for section in services.BACKUP_SECTIONS
+                ]
+                if report else []
+            ),
+        },
+    )
+
+
+@staff_required
+def backup_download(request):
+    """GET backup/download/ -- whole-school backup JSON (staff)."""
+    import json
+    from datetime import date
+
+    payload = services.export_backup()
+    response = HttpResponse(
+        json.dumps(payload, indent=2),
+        content_type="application/json",
+    )
+    response["Content-Disposition"] = (
+        f'attachment; filename="eduassess-backup-{date.today().isoformat()}.json"'
+    )
+    return response
+
+
+def _audit_filter_values(request):
+    """(form, values) for audit filters; values None when invalid."""
+    form = AuditFilterForm(request.GET)
+    if not form.is_valid():
+        return form, None
+    return form, {
+        "action": form.cleaned_data.get("action") or "",
+        "actor": form.cleaned_data.get("actor") or "",
+        "date_from": form.cleaned_data.get("date_from"),
+        "date_to": form.cleaned_data.get("date_to"),
+    }
+
+
+@staff_required
+def audit_log_page(request):
+    """Audit viewer: filter by action, actor and date range (staff)."""
+    form, values = _audit_filter_values(request)
+    entries = []
+    if values is not None:
+        entries = list(services.audit_entries(**values, limit=200))
+    else:
+        messages.error(request, "Invalid audit filter values.")
+    return render(
+        request,
+        "eduassess_django/audit.html",
+        {
+            "form": form,
+            "entries": entries,
+            "actions": services.audit_actions(),
+            "selected_action": request.GET.get("action", ""),
+            "query_string": request.GET.urlencode(),
+        },
+    )
+
+
+@staff_required
+def audit_csv(request):
+    """GET audit.csv with the viewer's filters -- staff CSV export."""
+    _form, values = _audit_filter_values(request)
+    if values is None:
+        return HttpResponse(
+            "Invalid audit filter values (dates must be YYYY-MM-DD, "
+            "from <= to).",
+            status=400,
+            content_type="text/plain; charset=utf-8",
+        )
+    entries = services.audit_entries(**values, limit=5000)
+    response = HttpResponse(
+        services.audit_csv_text(entries),
+        content_type="text/csv; charset=utf-8",
+    )
+    response["Content-Disposition"] = 'attachment; filename="audit-log.csv"'
+    return response
+
+
+@api_staff_required
+@api_auth_required("read")
+def api_health(request):
+    """GET api/health/ -- version/db/AI-presence/counts JSON.
+
+    Staff session or read-scoped API key, like the other API views.
+    ``ai_configured`` reports key presence only, never the key.
+    """
+    return JsonResponse(services.health_status())
+
+
+@staff_required
+def school_settings_page(request):
+    """Edit school settings (staff); effective values prefilled.
+
+    Saving stores the SchoolSettings singleton, which then wins over
+    ``EDUASSESS_*`` Django settings and the core defaults (see
+    ``services.effective_school_settings``). Until the first save,
+    nothing is stored and behaviour is unchanged.
+    """
+    import json
+
+    if request.method == "POST":
+        form = SchoolSettingsForm(request.POST)
+        if form.is_valid():
+            services.save_school_settings(
+                form.settings_values(), actor=request.user
+            )
+            messages.success(
+                request,
+                "School settings saved. They now apply to grading, "
+                "the score grid, domain traits and promotion rules.",
+            )
+            return redirect("eduassess:school_settings")
+    else:
+        effective = services.effective_school_settings()
+        form = SchoolSettingsForm(initial={
+            "ca_weight": effective["ca_weight"],
+            "exam_weight": effective["exam_weight"],
+            "ca_max": effective["ca_max"],
+            "exam_max": effective["exam_max"],
+            "grade_bands": json.dumps(effective["grade_bands"], indent=2),
+            "domain_traits": json.dumps(
+                effective["domain_traits"], indent=2
+            ),
+            "promotion_rules": json.dumps(
+                effective["promotion_rules"], indent=2
+            ),
+        })
+    row = services.school_settings_row()
+    try:
+        source = services.effective_school_settings()["source"]
+    except ValueError:
+        source = "invalid (check stored settings)"
+    return render(
+        request,
+        "eduassess_django/school_settings.html",
+        {
+            "form": form,
+            "source": source,
+            "stored": row is not None,
+            "updated_at": row.updated_at if row else None,
         },
     )

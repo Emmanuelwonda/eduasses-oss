@@ -136,14 +136,19 @@ def score_rows_to_core_student(student_id, name, class_name, rows,
 
 
 def compute_result(core_student: CoreStudent, config: Optional[GradingConfig] = None) -> StudentResult:
-    """Weighted totals/grades/average for one student, via the core."""
-    return student_result(core_student, config or GradingConfig())
+    """Weighted totals/grades/average for one student, via the core.
+
+    With no explicit ``config`` the school's effective settings are
+    used (v0.7 ``SchoolSettings`` row, else Django settings, else the
+    core defaults -- see :func:`grading_config`).
+    """
+    return student_result(core_student, config or grading_config())
 
 
 def compute_ranked(core_students: Iterable[CoreStudent],
                    config: Optional[GradingConfig] = None) -> list:
     """Rank students by average via the core gradebook."""
-    return rank_students(list(core_students), config or GradingConfig())
+    return rank_students(list(core_students), config or grading_config())
 
 
 def summarise(results) -> dict:
@@ -182,7 +187,9 @@ def get_subject_analytics(results, config: Optional[GradingConfig] = None,
     """Per-subject analytics via the core (v0.3 ``eduassess.broadsheet``)."""
     from eduassess.broadsheet import subject_analytics
 
-    return subject_analytics(list(results), config=config, pass_mark=pass_mark)
+    return subject_analytics(
+        list(results), config=config or grading_config(), pass_mark=pass_mark
+    )
 
 
 def ai_comment_options(style=None, language=None) -> tuple:
@@ -430,8 +437,11 @@ def result_for_student(db_student, term: Optional[str] = None,
 
 
 def import_core_students(core_students, term: Optional[str] = None, actor=None,
-                         session: Optional[str] = "") -> dict:
-    """Persist core students/scores parsed from CSV. Returns counts.
+                         session: Optional[str] = "", source: str = "csv") -> dict:
+    """Persist core students/scores parsed from CSV/XLSX. Returns counts.
+
+    ``source`` (``"csv"`` default, ``"xlsx"`` from the spreadsheet
+    import) only labels the audit action: ``csv_import``/``xlsx_import``.
 
     Existing students (by ``student_id``), subjects (by name) and
     scores (by student/subject/term/session) are updated rather than
@@ -486,7 +496,7 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
                 )
                 counts["scores"] += 1
         _write_audit(
-            "csv_import",
+            f"{source}_import" if source in ("csv", "xlsx") else "csv_import",
             actor=actor,
             detail=(
                 f"Imported {counts['scores']} score(s) for "
@@ -753,9 +763,12 @@ APPROVER_GROUP_DEFAULT = "EduAssess Approvers"
 def _setting(name, default=None):
     try:
         from django.conf import settings
+
+        return getattr(settings, name, default)
     except Exception:
+        # No Django installed, or settings not configured: the pure
+        # helpers fall back to their defaults instead of crashing.
         return default
-    return getattr(settings, name, default)
 
 
 def teacher_group_name() -> str:
@@ -871,15 +884,18 @@ def ensure_role_groups():
 
 
 def domain_config():
-    """Core DomainConfig from EDUASSESS_DOMAIN_TRAITS setting or examples.
+    """Core DomainConfig from the school's effective domain traits.
 
-    Setting shape: ``{"affective": [...], "psychomotor": [...]}``.
-    Example traits are labelled examples in the core, not a national
-    standard; schools configure their own lists here.
+    Resolution order (v0.7): ``SchoolSettings.domain_traits`` row,
+    then the ``EDUASSESS_DOMAIN_TRAITS`` Django setting, then the
+    core example traits. Shape either way:
+    ``{"affective": [...], "psychomotor": [...]}``. Example traits
+    are labelled examples in the core, not a national standard;
+    schools configure their own lists.
     """
     from eduassess.domains import DomainConfig
 
-    configured = _setting("EDUASSESS_DOMAIN_TRAITS", None) or {}
+    configured = effective_school_settings()["domain_traits"] or {}
     kwargs = {}
     if configured.get("affective"):
         kwargs["affective_traits"] = tuple(configured["affective"])
@@ -889,15 +905,18 @@ def domain_config():
 
 
 def promotion_rules():
-    """Core PromotionRules from EDUASSESS_PROMOTION_RULES setting.
+    """Core PromotionRules from the school's effective promotion rules.
 
-    Setting shape: ``{"min_average": 40, "max_failed_subjects": 2,
-    "pass_mark": 40, "core_subjects": ["Mathematics", "English"],
-    "core_pass_mark": 40}``. Defaults are examples only.
+    Resolution order (v0.7): ``SchoolSettings.promotion_rules`` row,
+    then the ``EDUASSESS_PROMOTION_RULES`` Django setting, then the
+    core defaults. Shape either way: ``{"min_average": 40,
+    "max_failed_subjects": 2, "pass_mark": 40, "core_subjects":
+    ["Mathematics", "English"], "core_pass_mark": 40}``. Defaults
+    are examples only.
     """
     from eduassess.domains import PromotionRules
 
-    configured = dict(_setting("EDUASSESS_PROMOTION_RULES", None) or {})
+    configured = dict(effective_school_settings()["promotion_rules"] or {})
     if "core_subjects" in configured:
         configured["core_subjects"] = tuple(configured["core_subjects"])
     return PromotionRules(**configured)
@@ -1588,4 +1607,1624 @@ def dashboard_data(term=None, session="") -> dict:
         "subject_analytics": get_subject_analytics(results),
         "grade_distribution": _grade_distribution(results),
         "summary": summarise(results),
+    }
+
+
+# ---------------------------------------------------------------------------
+# v0.7: school settings, score-entry grid, XLSX rows, backup/restore,
+# audit viewer helpers, health check
+# ---------------------------------------------------------------------------
+#
+# School settings resolution order, for every value:
+#   1. the SchoolSettings singleton row (edited on the school-settings
+#      page), when it exists -- JSON fields only when non-empty;
+#   2. Django settings (EDUASSESS_CA_WEIGHT / EDUASSESS_EXAM_WEIGHT /
+#      EDUASSESS_CA_MAX / EDUASSESS_EXAM_MAX / EDUASSESS_GRADE_BANDS /
+#      EDUASSESS_DOMAIN_TRAITS / EDUASSESS_PROMOTION_RULES);
+#   3. the core defaults (GradingConfig 40/60 weights, EXAMPLE_BANDS,
+#      example domain traits, example promotion rules; score
+#      maximums 40/60 as on the Score model).
+# With no row and no Django settings the behaviour is exactly the
+# pre-v0.7 behaviour.
+
+DEFAULT_CA_WEIGHT = 40.0
+DEFAULT_EXAM_WEIGHT = 60.0
+DEFAULT_CA_MAX = 40.0
+DEFAULT_EXAM_MAX = 60.0
+
+_PROMOTION_NUMERIC_KEYS = ("min_average", "pass_mark", "core_pass_mark")
+_PROMOTION_KEYS = _PROMOTION_NUMERIC_KEYS + ("max_failed_subjects", "core_subjects")
+_DOMAIN_KEYS = ("affective", "psychomotor")
+
+
+def default_grade_bands() -> list:
+    """Core EXAMPLE_BANDS as JSON-ready dicts (examples, not a standard)."""
+    from eduassess.models import EXAMPLE_BANDS
+
+    return [
+        {"label": band.label, "minimum": band.minimum, "maximum": band.maximum}
+        for band in EXAMPLE_BANDS
+    ]
+
+
+def _is_number(value) -> bool:
+    import math
+
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def validate_grade_bands(value) -> list:
+    """Normalise grade bands to ``[{label, minimum, maximum}, ...]``.
+
+    Accepts dicts (``label``/``minimum``|``min``/``maximum``|``max``)
+    or ``[label, minimum, maximum]`` triples. An empty list means
+    "use the defaults" and normalises to ``[]``. Otherwise bands must
+    be sorted by minimum, highest first (A band first, as in the core
+    examples), must not overlap, and must lie within 0..100. Raises
+    ``ValueError`` with a staff-readable message.
+    """
+    if value is None or value == []:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("grade bands must be a list of bands")
+    bands = []
+    labels = set()
+    for entry in value:
+        if isinstance(entry, Mapping):
+            label = entry.get("label", entry.get("grade", ""))
+            minimum = entry.get("minimum", entry.get("min"))
+            maximum = entry.get("maximum", entry.get("max"))
+        elif isinstance(entry, (list, tuple)) and len(entry) == 3:
+            label, minimum, maximum = entry
+        else:
+            raise ValueError(
+                "each grade band must be {label, minimum, maximum}"
+            )
+        label = str(label or "").strip()
+        if not label:
+            raise ValueError("grade band label must not be empty")
+        if label in labels:
+            raise ValueError(f"duplicate grade band label {label!r}")
+        labels.add(label)
+        if not _is_number(minimum) or not _is_number(maximum):
+            raise ValueError(
+                f"grade band {label!r} minimum/maximum must be numbers"
+            )
+        minimum, maximum = float(minimum), float(maximum)
+        if not 0 <= minimum <= 100 or not 0 <= maximum <= 100:
+            raise ValueError(
+                f"grade band {label!r} bounds must be within 0..100"
+            )
+        if minimum > maximum:
+            raise ValueError(
+                f"grade band {label!r} minimum exceeds its maximum"
+            )
+        bands.append(
+            {"label": label, "minimum": minimum, "maximum": maximum}
+        )
+    minimums = [band["minimum"] for band in bands]
+    if minimums != sorted(minimums, reverse=True):
+        raise ValueError(
+            "grade bands must be sorted by minimum, highest first "
+            "(e.g. A 70-100 before B 60-69.99)"
+        )
+    for higher, lower in zip(bands, bands[1:]):
+        if lower["maximum"] >= higher["minimum"]:
+            raise ValueError(
+                f"grade bands {higher['label']!r} and {lower['label']!r} "
+                "overlap"
+            )
+    return bands
+
+
+def validate_domain_traits(value) -> dict:
+    """Normalise domain traits; ``{}`` means "use the defaults".
+
+    Shape: ``{"affective": [...], "psychomotor": [...]}`` -- either
+    key may be omitted, but a present list must hold non-empty,
+    duplicate-free trait names.
+    """
+    if value is None or value == {}:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(
+            'domain traits must be an object like '
+            '{"affective": [...], "psychomotor": [...]}'
+        )
+    unknown = set(value) - set(_DOMAIN_KEYS)
+    if unknown:
+        raise ValueError(
+            f"unknown domain trait key(s): {sorted(unknown)} "
+            f"(allowed: {list(_DOMAIN_KEYS)})"
+        )
+    cleaned = {}
+    for domain in _DOMAIN_KEYS:
+        if domain not in value:
+            continue
+        traits = value[domain]
+        if not isinstance(traits, (list, tuple)) or not traits:
+            raise ValueError(
+                f"{domain} traits must be a non-empty list of names"
+            )
+        names = []
+        for trait in traits:
+            if not isinstance(trait, str) or not trait.strip():
+                raise ValueError(
+                    f"{domain} traits must be non-empty strings"
+                )
+            names.append(trait.strip())
+        if len(set(names)) != len(names):
+            raise ValueError(f"{domain} traits contain duplicates")
+        cleaned[domain] = names
+    return cleaned
+
+
+def validate_promotion_rules(value) -> dict:
+    """Normalise promotion rules; ``{}`` means "use the defaults".
+
+    Known keys only: ``min_average``/``pass_mark``/``core_pass_mark``
+    (numbers 0..100), ``max_failed_subjects`` (whole number >= 0),
+    ``core_subjects`` (non-empty subject names, no duplicates).
+    """
+    if value is None or value == {}:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError("promotion rules must be an object of rule values")
+    unknown = set(value) - set(_PROMOTION_KEYS)
+    if unknown:
+        raise ValueError(
+            f"unknown promotion rule key(s): {sorted(unknown)} "
+            f"(allowed: {list(_PROMOTION_KEYS)})"
+        )
+    cleaned = {}
+    for key in _PROMOTION_NUMERIC_KEYS:
+        if key in value:
+            if not _is_number(value[key]) or not 0 <= value[key] <= 100:
+                raise ValueError(f"{key} must be a number within 0..100")
+            cleaned[key] = float(value[key])
+    if "max_failed_subjects" in value:
+        limit = value["max_failed_subjects"]
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError(
+                "max_failed_subjects must be a whole number >= 0"
+            )
+        cleaned["max_failed_subjects"] = limit
+    if "core_subjects" in value:
+        subjects = value["core_subjects"]
+        if not isinstance(subjects, (list, tuple)):
+            raise ValueError("core_subjects must be a list of subject names")
+        names = []
+        for subject in subjects:
+            if not isinstance(subject, str) or not subject.strip():
+                raise ValueError(
+                    "core_subjects must be non-empty subject names"
+                )
+            names.append(subject.strip())
+        if len(set(names)) != len(names):
+            raise ValueError("core_subjects contains duplicates")
+        cleaned["core_subjects"] = names
+    return cleaned
+
+
+def school_settings_errors(values) -> dict:
+    """Field -> [messages] for school-settings values; ``{}`` if valid.
+
+    ``values`` is a mapping with any of ``ca_weight``, ``exam_weight``,
+    ``ca_max``, ``exam_max``, ``grade_bands``, ``domain_traits``,
+    ``promotion_rules``. Pure: used by the model, the form, backup
+    restore and the tests, so the rules cannot drift.
+    """
+    errors = {}
+
+    def add(field, message):
+        errors.setdefault(field, []).append(message)
+
+    ca_weight = values.get("ca_weight", DEFAULT_CA_WEIGHT)
+    exam_weight = values.get("exam_weight", DEFAULT_EXAM_WEIGHT)
+    for field, weight in (("ca_weight", ca_weight),
+                          ("exam_weight", exam_weight)):
+        if not _is_number(weight) or not 0 <= weight <= 100:
+            add(field, "Weight must be a number within 0..100.")
+    if (
+        _is_number(ca_weight) and _is_number(exam_weight)
+        and abs((ca_weight + exam_weight) - 100.0) > 1e-6
+    ):
+        add(
+            "exam_weight",
+            "CA weight + exam weight must equal 100 "
+            f"(currently {ca_weight} + {exam_weight}).",
+        )
+    for field in ("ca_max", "exam_max"):
+        maximum = values.get(field, DEFAULT_CA_MAX if field == "ca_max"
+                             else DEFAULT_EXAM_MAX)
+        if not _is_number(maximum) or maximum <= 0:
+            add(field, "Maximum mark must be a positive number.")
+    for field, validator in (
+        ("grade_bands", validate_grade_bands),
+        ("domain_traits", validate_domain_traits),
+        ("promotion_rules", validate_promotion_rules),
+    ):
+        if field in values:
+            try:
+                validator(values[field])
+            except ValueError as exc:
+                add(field, str(exc))
+    return errors
+
+
+def clean_school_settings(values) -> dict:
+    """Validated, normalised school-settings dict; raises ``ValueError``."""
+    errors = school_settings_errors(values)
+    if errors:
+        raise ValueError(
+            "; ".join(
+                f"{field}: {message}"
+                for field, messages in errors.items()
+                for message in messages
+            )
+        )
+    return {
+        "ca_weight": float(values.get("ca_weight", DEFAULT_CA_WEIGHT)),
+        "exam_weight": float(values.get("exam_weight", DEFAULT_EXAM_WEIGHT)),
+        "ca_max": float(values.get("ca_max", DEFAULT_CA_MAX)),
+        "exam_max": float(values.get("exam_max", DEFAULT_EXAM_MAX)),
+        "grade_bands": validate_grade_bands(values.get("grade_bands")),
+        "domain_traits": validate_domain_traits(values.get("domain_traits")),
+        "promotion_rules": validate_promotion_rules(
+            values.get("promotion_rules")
+        ),
+    }
+
+
+def school_settings_row():
+    """The SchoolSettings singleton row, or ``None``.
+
+    ``None`` covers "no row yet" and "table/app unavailable" (e.g.
+    pure-helper use without Django): callers fall back to Django
+    settings/defaults either way, preserving pre-v0.7 behaviour.
+    """
+    try:
+        from .models import SchoolSettings
+
+        return SchoolSettings.objects.order_by("pk").first()
+    except Exception:
+        return None
+
+
+def effective_school_settings() -> dict:
+    """Merged school settings: DB row > Django settings > defaults.
+
+    Returns weights/maximums as floats, ``grade_bands`` as a list of
+    dicts (defaults filled in), ``domain_traits``/``promotion_rules``
+    as dicts (possibly ``{}`` = core defaults), and ``source``
+    (``"database"``, ``"django_settings"`` or ``"defaults"``) naming
+    where the weights came from. Invalid configured values raise
+    ``ValueError`` -- misconfiguration is loud, never silently
+    replaced with different grading rules.
+    """
+    values = {
+        "ca_weight": _setting("EDUASSESS_CA_WEIGHT", DEFAULT_CA_WEIGHT),
+        "exam_weight": _setting("EDUASSESS_EXAM_WEIGHT", DEFAULT_EXAM_WEIGHT),
+        "ca_max": _setting("EDUASSESS_CA_MAX", DEFAULT_CA_MAX),
+        "exam_max": _setting("EDUASSESS_EXAM_MAX", DEFAULT_EXAM_MAX),
+        "grade_bands": _setting("EDUASSESS_GRADE_BANDS", None),
+        "domain_traits": _setting("EDUASSESS_DOMAIN_TRAITS", None),
+        "promotion_rules": _setting("EDUASSESS_PROMOTION_RULES", None),
+    }
+    source = (
+        "django_settings"
+        if any(
+            _setting(name, None) is not None
+            for name in (
+                "EDUASSESS_CA_WEIGHT", "EDUASSESS_EXAM_WEIGHT",
+                "EDUASSESS_CA_MAX", "EDUASSESS_EXAM_MAX",
+                "EDUASSESS_GRADE_BANDS", "EDUASSESS_DOMAIN_TRAITS",
+                "EDUASSESS_PROMOTION_RULES",
+            )
+        )
+        else "defaults"
+    )
+    row = school_settings_row()
+    if row is not None:
+        source = "database"
+        values["ca_weight"] = row.ca_weight
+        values["exam_weight"] = row.exam_weight
+        values["ca_max"] = row.ca_max
+        values["exam_max"] = row.exam_max
+        if row.grade_bands:
+            values["grade_bands"] = row.grade_bands
+        # JSON dicts merge per key so a row can override one domain /
+        # one promotion rule without restating the rest.
+        if row.domain_traits:
+            merged = dict(values["domain_traits"] or {})
+            merged.update(row.domain_traits)
+            values["domain_traits"] = merged
+        if row.promotion_rules:
+            merged = dict(values["promotion_rules"] or {})
+            merged.update(row.promotion_rules)
+            values["promotion_rules"] = merged
+    cleaned = clean_school_settings(values)
+    if not cleaned["grade_bands"]:
+        cleaned["grade_bands"] = default_grade_bands()
+    cleaned["source"] = source
+    return cleaned
+
+
+def grading_config() -> GradingConfig:
+    """Core GradingConfig from the effective school settings."""
+    from eduassess.models import GradeBand
+
+    effective = effective_school_settings()
+    return GradingConfig(
+        ca_weight=effective["ca_weight"],
+        exam_weight=effective["exam_weight"],
+        bands=tuple(
+            GradeBand(band["label"], band["minimum"], band["maximum"])
+            for band in effective["grade_bands"]
+        ),
+    )
+
+
+def score_maximums() -> tuple:
+    """Effective ``(ca_max, exam_max)`` for new score entry."""
+    effective = effective_school_settings()
+    return effective["ca_max"], effective["exam_max"]
+
+
+def save_school_settings(values, actor=None):
+    """Validate and store the SchoolSettings singleton; audit the change."""
+    from .models import SchoolSettings
+
+    cleaned = clean_school_settings(values)
+    row = school_settings_row() or SchoolSettings()
+    for field, value in cleaned.items():
+        setattr(row, field, value)
+    if actor is not None and getattr(actor, "pk", None):
+        row.updated_by = actor
+    row.full_clean()
+    row.save()
+    _write_audit(
+        "school_settings_updated",
+        actor=actor,
+        detail=(
+            f"CA weight {cleaned['ca_weight']}, exam weight "
+            f"{cleaned['exam_weight']}, CA max {cleaned['ca_max']}, "
+            f"exam max {cleaned['exam_max']}, "
+            f"{len(cleaned['grade_bands'])} grade band(s)."
+        ),
+    )
+    return row
+
+
+# --- Score-entry grid -------------------------------------------------------
+#
+# One class + one subject + one term/session, every student in the
+# class, CA and exam cells prefilled from existing Score rows. Rules:
+# a blank cell means "leave unchanged" (never zero); a row with one
+# blank cell and no existing score cannot be saved half-way and is
+# reported as an error; invalid cells are reported per student/field
+# and their row is skipped while valid rows still save (partial save).
+
+def parse_score_cell(raw, maximum, field_label="score"):
+    """Parse one grid cell. Returns ``(value, error)``.
+
+    Blank (``None``/empty/whitespace) -> ``(None, None)``: skip, not
+    zero. Non-numeric, non-finite or out-of-range input ->
+    ``(None, message)``.
+    """
+    import math
+
+    if raw is None:
+        return None, None
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return None, None
+    if isinstance(raw, bool):
+        return None, f"{field_label} must be a number"
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None, f"{field_label} {raw!r} is not a number"
+    if not math.isfinite(value):
+        return None, f"{field_label} must be a finite number"
+    if not 0 <= value <= maximum:
+        return None, f"{field_label} must be between 0 and {maximum:g}"
+    return value, None
+
+
+def validate_score_grid_entries(entries, ca_max, exam_max) -> dict:
+    """Validate grid entries (pure; no database).
+
+    Each entry: ``{student_pk, student_id, name, ca, exam,
+    existing_ca, existing_exam}`` where ``ca``/``exam`` are the raw
+    submitted cells and ``existing_*`` the stored marks or ``None``.
+    Returns ``{valid: [{student_pk, student_id, name, ca_score,
+    exam_score}], errors: [{student_pk, student_id, name, field,
+    message}], skipped: int}``. ``field`` is ``"ca"`` or ``"exam"``.
+    """
+    valid, errors, skipped = [], [], 0
+    for entry in entries:
+        name = entry.get("name", "")
+        base = {
+            "student_pk": entry.get("student_pk"),
+            "student_id": entry.get("student_id", ""),
+            "name": name,
+        }
+        ca_value, ca_error = parse_score_cell(
+            entry.get("ca"), ca_max, "CA score"
+        )
+        exam_value, exam_error = parse_score_cell(
+            entry.get("exam"), exam_max, "Exam score"
+        )
+        row_errors = []
+        if ca_error:
+            row_errors.append({**base, "field": "ca", "message": ca_error})
+        if exam_error:
+            row_errors.append(
+                {**base, "field": "exam", "message": exam_error}
+            )
+        if row_errors:
+            errors.extend(row_errors)
+            continue
+        if ca_value is None and exam_value is None:
+            skipped += 1
+            continue
+        existing_ca = entry.get("existing_ca")
+        existing_exam = entry.get("existing_exam")
+        if ca_value is None:
+            if existing_ca is None:
+                errors.append({
+                    **base, "field": "ca",
+                    "message": (
+                        "CA score is blank and there is no existing "
+                        "score to keep; enter both CA and exam for a "
+                        "new score (blank is never treated as zero)"
+                    ),
+                })
+                continue
+            ca_value, ca_error = parse_score_cell(
+                existing_ca, ca_max, "Existing CA score"
+            )
+            if ca_error:
+                errors.append({**base, "field": "ca", "message": ca_error})
+                continue
+        if exam_value is None:
+            if existing_exam is None:
+                errors.append({
+                    **base, "field": "exam",
+                    "message": (
+                        "Exam score is blank and there is no existing "
+                        "score to keep; enter both CA and exam for a "
+                        "new score (blank is never treated as zero)"
+                    ),
+                })
+                continue
+            exam_value, exam_error = parse_score_cell(
+                existing_exam, exam_max, "Existing exam score"
+            )
+            if exam_error:
+                errors.append(
+                    {**base, "field": "exam", "message": exam_error}
+                )
+                continue
+        valid.append({
+            **base, "ca_score": ca_value, "exam_score": exam_value,
+        })
+    return {"valid": valid, "errors": errors, "skipped": skipped}
+
+
+def _format_mark(value) -> str:
+    if value is None:
+        return ""
+    return f"{float(value):g}"
+
+
+def score_grid_rows(school_class, subject, term=None, session="") -> list:
+    """Grid rows for a class/subject/period, prefilled from Score rows.
+
+    Every student in the class is listed (active or not), ordered by
+    name; ``ca_value``/``exam_value`` are display strings (blank when
+    no score is stored yet).
+    """
+    from .models import Score, Student
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    students = list(
+        Student.objects.filter(school_class=school_class)
+        .order_by("full_name", "student_id")
+    )
+    existing = {
+        score.student_id: score
+        for score in Score.objects.filter(
+            student__in=students, subject=subject,
+            term=term, session=session,
+        )
+    }
+    rows = []
+    for student in students:
+        score = existing.get(student.pk)
+        rows.append({
+            "student": student,
+            "student_pk": student.pk,
+            "student_id": student.student_id,
+            "name": student.full_name,
+            "is_active": student.is_active,
+            "ca_value": _format_mark(score.ca_score) if score else "",
+            "exam_value": _format_mark(score.exam_score) if score else "",
+            "existing_ca": score.ca_score if score else None,
+            "existing_exam": score.exam_score if score else None,
+        })
+    return rows
+
+
+def save_score_grid(school_class, subject, term, session, posted,
+                    actor=None) -> dict:
+    """Save one score-grid submission; valid rows save, errors report.
+
+    ``posted`` maps ``ca_<student_pk>``/``exam_<student_pk>`` to the
+    raw cell strings. Only students in ``school_class`` are read, so
+    a forged student id saves nothing. Cell maximums come from the
+    effective school settings. One audit entry records the batch
+    (actor, class, subject, period, saved/skipped/error counts).
+    """
+    from django.db import transaction
+
+    from .models import Score, Student
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    ca_max, exam_max = score_maximums()
+    rows = score_grid_rows(school_class, subject, term, session)
+    entries = [
+        {
+            "student_pk": row["student_pk"],
+            "student_id": row["student_id"],
+            "name": row["name"],
+            "ca": posted.get(f"ca_{row['student_pk']}"),
+            "exam": posted.get(f"exam_{row['student_pk']}"),
+            "existing_ca": row["existing_ca"],
+            "existing_exam": row["existing_exam"],
+        }
+        for row in rows
+    ]
+    outcome = validate_score_grid_entries(entries, ca_max, exam_max)
+    students_by_pk = {row["student_pk"]: row["student"] for row in rows}
+    with transaction.atomic():
+        for entry in outcome["valid"]:
+            Score.objects.update_or_create(
+                student=students_by_pk[entry["student_pk"]],
+                subject=subject,
+                term=term,
+                session=session,
+                defaults={
+                    "ca_score": entry["ca_score"],
+                    "exam_score": entry["exam_score"],
+                    "ca_max": ca_max,
+                    "exam_max": exam_max,
+                },
+            )
+        _write_audit(
+            "score_grid_saved",
+            actor=actor,
+            detail=(
+                f"Score grid: class {school_class} (id "
+                f"{school_class.pk}), subject {subject.name}, "
+                f"{session} {term}: saved {len(outcome['valid'])}, "
+                f"skipped {outcome['skipped']}, "
+                f"errors {len(outcome['errors'])}."
+            ).replace("  ", " "),
+        )
+    return {
+        "saved": len(outcome["valid"]),
+        "skipped": outcome["skipped"],
+        "errors": outcome["errors"],
+        "ca_max": ca_max,
+        "exam_max": exam_max,
+        "term": term,
+        "session": session,
+    }
+
+
+# --- XLSX download rows -----------------------------------------------------
+#
+# Row builders for the core eduassess.xlsx_io.write_xlsx contract;
+# shapes mirror the CSV exports (export_broadsheet_csv /
+# export_results_csv) so the spreadsheet and CSV downloads agree.
+
+XLSX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+)
+
+
+def broadsheet_xlsx_rows(results) -> list:
+    """Broadsheet matrix as spreadsheet rows (header first)."""
+    sheet = get_broadsheet(results)
+    subjects = list(sheet.get("subjects", []))
+    rows = [[
+        "student_id", "name", "class_name", "term", "session",
+        *subjects, "total", "average", "position",
+    ]]
+    for row in sheet.get("rows", []):
+        scores = row.get("scores", {}) or {}
+        rows.append([
+            row.get("student_id", ""), row.get("name", ""),
+            row.get("class_name", ""), row.get("term", ""),
+            row.get("session", ""),
+            *[scores.get(subject, "") for subject in subjects],
+            row.get("total", ""), row.get("average", ""),
+            row.get("position", ""),
+        ])
+    return rows
+
+
+def results_xlsx_rows(results) -> list:
+    """One row per student-subject result (header first)."""
+    rows = [[
+        "student_id", "name", "class_name", "subject", "total",
+        "grade", "average", "position", "term", "session",
+    ]]
+    for result in results:
+        for subject in result.subjects:
+            rows.append([
+                result.student_id, result.name, result.class_name,
+                subject.subject, subject.total, subject.grade,
+                result.average, result.position,
+                getattr(result, "term", ""), getattr(result, "session", ""),
+            ])
+    return rows
+
+
+def is_xlsx_upload(filename, raw: bytes) -> bool:
+    """True when an upload looks like .xlsx by extension or ZIP magic.
+
+    XLSX is a ZIP container, so real files start with ``PK\\x03\\x04``;
+    the extension check covers writers that omit... (they cannot --
+    the magic is part of the format -- but a renamed file should
+    still route to the XLSX parser and fail there honestly).
+    """
+    name = (filename or "").lower()
+    if name.endswith(".xlsx"):
+        return True
+    return bool(raw) and raw[:4] == b"PK\x03\x04"
+
+
+def dry_run_xlsx(data: bytes) -> dict:
+    """Validate XLSX bytes without importing (core validate contract)."""
+    from eduassess.xlsx_io import validate_students_xlsx
+
+    return validate_students_xlsx(data)
+
+
+# --- Backup / restore -------------------------------------------------------
+#
+# A backup is one JSON document: {schema_version, exported_at,
+# app_version, excluded, data: {...}}. Secrets are excluded entirely
+# -- API keys, guardian-link token hashes and notification recipients
+# never leave the database in a backup, and user accounts/passwords
+# are not part of it either (teacher/author links therefore restore
+# as labels only, with the user FK left empty). Restore is an
+# idempotent upsert by natural keys, dry-run by default.
+
+BACKUP_SCHEMA_VERSION = 1
+BACKUP_EXCLUDED = [
+    "api_keys (key hashes and prefixes are never exported)",
+    "guardian_access_links (token hashes are never exported)",
+    "notification_outbox (recipients and message bodies are not exported)",
+    "user accounts and passwords (staff links restore as labels only)",
+    "AI provider credentials (environment only; never stored)",
+]
+BACKUP_SECTIONS = (
+    "classes", "subjects", "students", "scores", "comment_approvals",
+    "attendance", "domain_ratings", "remarks", "promotions",
+    "school_settings", "audit",
+)
+
+
+def _iso_or_none(value):
+    return value.isoformat() if value is not None else None
+
+
+def export_backup(include_audit: bool = True) -> dict:
+    """Whole-school backup dict (JSON-ready), secrets excluded.
+
+    Natural keys throughout (student_id, subject name, class
+    name+year, term/session) so :func:`import_backup` can upsert
+    idempotently into this or another installation.
+    """
+    from datetime import datetime, timezone as dt_timezone
+
+    from eduassess import __version__ as app_version
+
+    from .models import (
+        Attendance, AuditLog, CommentApproval, DomainRating,
+        PromotionDecision, Remark, SchoolClass, SchoolSettings, Score,
+        Student, Subject,
+    )
+
+    settings_row = SchoolSettings.objects.order_by("pk").first()
+    data = {
+        "classes": [
+            {"name": row.name, "academic_year": row.academic_year}
+            for row in SchoolClass.objects.all()
+        ],
+        "subjects": [
+            {"name": row.name, "code": row.code}
+            for row in Subject.objects.all()
+        ],
+        "students": [
+            {
+                "student_id": row.student_id,
+                "full_name": row.full_name,
+                "class_name": (
+                    row.school_class.name if row.school_class_id else ""
+                ),
+                "class_academic_year": (
+                    row.school_class.academic_year
+                    if row.school_class_id else ""
+                ),
+                "is_active": row.is_active,
+            }
+            for row in Student.objects.select_related("school_class")
+        ],
+        "scores": [
+            {
+                "student_id": row.student.student_id,
+                "subject": row.subject.name,
+                "term": row.term,
+                "session": row.session,
+                "ca_score": row.ca_score,
+                "exam_score": row.exam_score,
+                "ca_max": row.ca_max,
+                "exam_max": row.exam_max,
+            }
+            for row in Score.objects.select_related("student", "subject")
+        ],
+        "comment_approvals": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "suggestion_text": row.suggestion_text,
+                "approved_text": row.approved_text,
+                "status": row.status,
+                "provider": row.provider,
+                "prompt_version": row.prompt_version,
+                "style": row.style,
+                "language": row.language,
+                "prompt_tokens": row.prompt_tokens,
+                "completion_tokens": row.completion_tokens,
+                "total_tokens": row.total_tokens,
+                "cost_usd": row.cost_usd,
+                "teacher_label": _actor_label(row.teacher),
+                "generated_by_label": _actor_label(row.generated_by),
+                "created_at": _iso_or_none(row.created_at),
+                "decided_at": _iso_or_none(row.decided_at),
+            }
+            for row in CommentApproval.objects.select_related(
+                "student", "teacher", "generated_by"
+            ).order_by("created_at", "id")
+        ],
+        "attendance": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "days_present": row.days_present,
+                "days_absent": row.days_absent,
+                "total_days": row.total_days,
+            }
+            for row in Attendance.objects.select_related("student")
+        ],
+        "domain_ratings": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "domain": row.domain,
+                "trait": row.trait,
+                "rating": row.rating,
+            }
+            for row in DomainRating.objects.select_related("student")
+        ],
+        "remarks": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "role": row.role,
+                "text": row.text,
+                "author_label": row.author_label,
+            }
+            for row in Remark.objects.select_related("student")
+        ],
+        "promotions": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "decision": row.decision,
+                "reasons": list(row.reasons or []),
+                "average": row.average,
+                "failed_subjects": list(row.failed_subjects or []),
+                "finalized": row.finalized,
+                "finalized_at": _iso_or_none(row.finalized_at),
+            }
+            for row in PromotionDecision.objects.select_related("student")
+        ],
+        "school_settings": (
+            {
+                "ca_weight": settings_row.ca_weight,
+                "exam_weight": settings_row.exam_weight,
+                "ca_max": settings_row.ca_max,
+                "exam_max": settings_row.exam_max,
+                "grade_bands": settings_row.grade_bands,
+                "domain_traits": settings_row.domain_traits,
+                "promotion_rules": settings_row.promotion_rules,
+            }
+            if settings_row is not None else None
+        ),
+        "audit": [
+            {
+                "action": row.action,
+                "actor_label": row.actor_label,
+                "student_id": (
+                    row.student.student_id if row.student_id else None
+                ),
+                "detail": row.detail,
+                "created_at": _iso_or_none(row.created_at),
+            }
+            for row in AuditLog.objects.select_related("student")
+            .order_by("created_at", "id")
+        ] if include_audit else [],
+    }
+    return {
+        "schema_version": BACKUP_SCHEMA_VERSION,
+        "exported_at": datetime.now(dt_timezone.utc).isoformat(),
+        "app_version": app_version,
+        "excluded": list(BACKUP_EXCLUDED),
+        "data": data,
+    }
+
+
+def validate_backup_payload(data) -> list:
+    """Structural errors in a backup payload (pure; no database).
+
+    Record-level problems are reported by :func:`import_backup`;
+    this checks only the envelope, so a wrong file fails fast with a
+    clear message instead of half-restoring.
+    """
+    errors = []
+    if not isinstance(data, Mapping):
+        return ["backup must be a JSON object"]
+    if data.get("schema_version") != BACKUP_SCHEMA_VERSION:
+        errors.append(
+            f"unsupported schema_version {data.get('schema_version')!r} "
+            f"(expected {BACKUP_SCHEMA_VERSION})"
+        )
+    payload = data.get("data")
+    if not isinstance(payload, Mapping):
+        errors.append("backup has no 'data' object")
+        return errors
+    for section in BACKUP_SECTIONS:
+        if section == "school_settings":
+            value = payload.get(section)
+            if value is not None and not isinstance(value, Mapping):
+                errors.append("data.school_settings must be an object or null")
+        elif section in payload and not isinstance(payload[section], list):
+            errors.append(f"data.{section} must be a list")
+    return errors
+
+
+def _parse_backup_datetime(value):
+    """ISO datetime string -> datetime for the DB, or ``None``.
+
+    Raises ``ValueError`` for unparseable values. Awareness is
+    normalised to the host's ``USE_TZ`` so restored timestamps do
+    not trigger naive/aware warnings either way.
+    """
+    from datetime import datetime, timezone as dt_timezone
+
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"expected an ISO datetime string, got {value!r}")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    use_tz = bool(_setting("USE_TZ", False))
+    if parsed.tzinfo is not None and not use_tz:
+        parsed = parsed.astimezone(dt_timezone.utc).replace(tzinfo=None)
+    elif parsed.tzinfo is None and use_tz:
+        parsed = parsed.replace(tzinfo=dt_timezone.utc)
+    return parsed
+
+
+def _backup_str(record, key, default=""):
+    value = record.get(key, default)
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValueError(f"{key} must be a string")
+    return value.strip()
+
+
+def _backup_int(record, key):
+    value = record.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{key} must be a whole number")
+    return value
+
+
+def import_backup(data, dry_run: bool = True, actor=None) -> dict:
+    """Restore a backup by idempotent upsert on natural keys.
+
+    ``dry_run=True`` (the default) writes nothing -- not even an
+    audit row -- and reports what would happen. Returns
+    ``{dry_run, created: {section: n}, updated: {section: n},
+    created_total, updated_total, conflicts: [...], errors: [...]}``.
+    Invalid records are skipped and reported; valid records still
+    restore. References (a score's student/subject, a student's
+    class) must exist in the database or earlier in the backup.
+    Applying writes one ``backup_imported`` audit entry.
+    """
+    from django.db import transaction
+
+    from .models import (
+        Attendance, AuditLog, CommentApproval, DomainRating,
+        PromotionDecision, Remark, SchoolClass, SchoolSettings, Score,
+        Student, Subject,
+    )
+
+    report = {
+        "dry_run": bool(dry_run),
+        "created": {section: 0 for section in BACKUP_SECTIONS},
+        "updated": {section: 0 for section in BACKUP_SECTIONS},
+        "conflicts": [],
+        "errors": [],
+    }
+
+    def finish():
+        report["created_total"] = sum(report["created"].values())
+        report["updated_total"] = sum(report["updated"].values())
+        return report
+
+    envelope_errors = validate_backup_payload(data)
+    if envelope_errors:
+        report["errors"].extend(envelope_errors)
+        return finish()
+    payload = data["data"]
+    for key in payload:
+        if key not in BACKUP_SECTIONS:
+            report["conflicts"].append(
+                f"unknown backup section {key!r} ignored"
+            )
+
+    # Natural keys already in the database (dry-run planning and
+    # created/updated counting share these sets).
+    known = {
+        "classes": set(
+            SchoolClass.objects.values_list("name", "academic_year")
+        ),
+        "subjects": set(Subject.objects.values_list("name", flat=True)),
+        "students": set(Student.objects.values_list("student_id", flat=True)),
+        "scores": {
+            (sid, subject, term, session)
+            for sid, subject, term, session in Score.objects.values_list(
+                "student__student_id", "subject__name", "term", "session"
+            )
+        },
+        "comment_approvals": {
+            (sid, term, session, text, _iso_or_none(created))
+            for sid, term, session, text, created in
+            CommentApproval.objects.values_list(
+                "student__student_id", "term", "session",
+                "suggestion_text", "created_at",
+            )
+        },
+        "attendance": {
+            (sid, term, session)
+            for sid, term, session in Attendance.objects.values_list(
+                "student__student_id", "term", "session"
+            )
+        },
+        "domain_ratings": {
+            (sid, term, session, domain, trait)
+            for sid, term, session, domain, trait in
+            DomainRating.objects.values_list(
+                "student__student_id", "term", "session", "domain", "trait"
+            )
+        },
+        "remarks": {
+            (sid, term, session, role)
+            for sid, term, session, role in Remark.objects.values_list(
+                "student__student_id", "term", "session", "role"
+            )
+        },
+        "promotions": {
+            (sid, term, session)
+            for sid, term, session in PromotionDecision.objects.values_list(
+                "student__student_id", "term", "session"
+            )
+        },
+        "audit": {
+            (action, label, sid, detail, _iso_or_none(created))
+            for action, label, sid, detail, created in
+            AuditLog.objects.values_list(
+                "action", "actor_label", "student__student_id",
+                "detail", "created_at",
+            )
+        },
+    }
+    subject_code_owner = {
+        code: name
+        for name, code in Subject.objects.values_list("name", "code")
+        if code
+    }
+    seen_in_payload = {section: {} for section in BACKUP_SECTIONS}
+
+    def note(section, key, record, index):
+        """Count created/updated; flag differing payload duplicates."""
+        seen = seen_in_payload[section]
+        if key in seen and seen[key] != record:
+            report["conflicts"].append(
+                f"{section}[{index}]: duplicate natural key {key!r} "
+                "with different values; the later record wins"
+            )
+        seen[key] = record
+        if key in known[section]:
+            report["updated"][section] += 1
+            return False
+        known[section].add(key)
+        report["created"][section] += 1
+        return True
+
+    def records(section):
+        return payload.get(section) or []
+
+    def run():
+        # -- classes -------------------------------------------------
+        for index, record in enumerate(records("classes")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                name = _backup_str(record, "name")
+                year = _backup_str(record, "academic_year")
+                if not name:
+                    raise ValueError("name must not be empty")
+            except ValueError as exc:
+                report["errors"].append(f"classes[{index}]: {exc}")
+                continue
+            created = note("classes", (name, year), dict(record), index)
+            if not dry_run:
+                SchoolClass.objects.get_or_create(
+                    name=name, academic_year=year
+                )
+            _ = created
+        # -- subjects ------------------------------------------------
+        for index, record in enumerate(records("subjects")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                name = _backup_str(record, "name")
+                code = _backup_str(record, "code") or None
+                if not name:
+                    raise ValueError("name must not be empty")
+            except ValueError as exc:
+                report["errors"].append(f"subjects[{index}]: {exc}")
+                continue
+            if code and subject_code_owner.get(code, name) != name:
+                report["conflicts"].append(
+                    f"subjects[{index}]: code {code!r} already belongs "
+                    f"to {subject_code_owner[code]!r}; {name!r} "
+                    "restored without that code"
+                )
+                code = None
+            elif code:
+                subject_code_owner[code] = name
+            note("subjects", name, dict(record), index)
+            if not dry_run:
+                Subject.objects.update_or_create(
+                    name=name, defaults={"code": code}
+                )
+        # -- students ------------------------------------------------
+        for index, record in enumerate(records("students")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                full_name = _backup_str(record, "full_name")
+                class_name = _backup_str(record, "class_name")
+                class_year = _backup_str(record, "class_academic_year")
+                if not student_id or not full_name:
+                    raise ValueError("student_id and full_name are required")
+                if class_name and (class_name, class_year) not in known["classes"]:
+                    raise ValueError(
+                        f"class {class_name!r} ({class_year!r}) is not "
+                        "in the backup or the database"
+                    )
+                is_active = record.get("is_active", True)
+                if not isinstance(is_active, bool):
+                    raise ValueError("is_active must be true or false")
+            except ValueError as exc:
+                report["errors"].append(f"students[{index}]: {exc}")
+                continue
+            note("students", student_id, dict(record), index)
+            if not dry_run:
+                school_class = None
+                if class_name:
+                    school_class = SchoolClass.objects.get(
+                        name=class_name, academic_year=class_year
+                    )
+                Student.objects.update_or_create(
+                    student_id=student_id,
+                    defaults={
+                        "full_name": full_name,
+                        "school_class": school_class,
+                        "is_active": is_active,
+                    },
+                )
+        # -- scores --------------------------------------------------
+        for index, record in enumerate(records("scores")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                subject = _backup_str(record, "subject")
+                term = _backup_str(record, "term") or DEFAULT_TERM
+                session = _backup_str(record, "session")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student_id {student_id!r}")
+                if subject not in known["subjects"]:
+                    raise ValueError(f"unknown subject {subject!r}")
+                values = {}
+                for key in ("ca_score", "exam_score", "ca_max", "exam_max"):
+                    value = record.get(key)
+                    if not _is_number(value):
+                        raise ValueError(f"{key} must be a number")
+                    values[key] = float(value)
+                if values["ca_max"] <= 0 or values["exam_max"] <= 0:
+                    raise ValueError("ca_max/exam_max must be positive")
+                if not 0 <= values["ca_score"] <= values["ca_max"]:
+                    raise ValueError("ca_score is outside 0..ca_max")
+                if not 0 <= values["exam_score"] <= values["exam_max"]:
+                    raise ValueError("exam_score is outside 0..exam_max")
+            except ValueError as exc:
+                report["errors"].append(f"scores[{index}]: {exc}")
+                continue
+            note(
+                "scores", (student_id, subject, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                Score.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    subject=Subject.objects.get(name=subject),
+                    term=term, session=session, defaults=values,
+                )
+        # -- comment approvals ---------------------------------------
+        for index, record in enumerate(records("comment_approvals")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                term = _backup_str(record, "term") or DEFAULT_TERM
+                session = _backup_str(record, "session")
+                suggestion = record.get("suggestion_text")
+                if not isinstance(suggestion, str) or not suggestion.strip():
+                    raise ValueError("suggestion_text must not be empty")
+                status = _backup_str(record, "status") or STATUS_PENDING
+                if status not in (
+                    STATUS_PENDING, STATUS_APPROVED, STATUS_EDITED,
+                    STATUS_REJECTED,
+                ):
+                    raise ValueError(f"unknown status {status!r}")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student_id {student_id!r}")
+                created_at = _parse_backup_datetime(record.get("created_at"))
+                decided_at = _parse_backup_datetime(record.get("decided_at"))
+                defaults = {
+                    "approved_text": _backup_str(record, "approved_text"),
+                    "status": status,
+                    "provider": _backup_str(record, "provider") or "mock",
+                    "prompt_version": _backup_str(record, "prompt_version"),
+                    "style": _backup_str(record, "style") or "encouraging",
+                    "language": _backup_str(record, "language") or "en",
+                    "decided_at": decided_at,
+                }
+                for key in ("prompt_tokens", "completion_tokens",
+                            "total_tokens", "cost_usd"):
+                    value = record.get(key)
+                    if value is not None and not _is_number(value):
+                        raise ValueError(f"{key} must be a number or null")
+                    defaults[key] = value
+            except ValueError as exc:
+                report["errors"].append(
+                    f"comment_approvals[{index}]: {exc}"
+                )
+                continue
+            key = (
+                student_id, term, session, suggestion,
+                _iso_or_none(created_at),
+            )
+            created = note(
+                "comment_approvals", key, dict(record), index
+            )
+            if not dry_run:
+                student = Student.objects.get(student_id=student_id)
+                lookup = {
+                    "student": student, "term": term, "session": session,
+                    "suggestion_text": suggestion,
+                }
+                if created_at is not None:
+                    lookup["created_at"] = created_at
+                row = CommentApproval.objects.filter(**lookup).first()
+                if row is None:
+                    row = CommentApproval(**lookup)
+                for field, value in defaults.items():
+                    setattr(row, field, value)
+                row.save()
+                if created and created_at is not None:
+                    # auto_now_add stamped "now"; restore the original.
+                    CommentApproval.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
+        # -- attendance ----------------------------------------------
+        for index, record in enumerate(records("attendance")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                term = _backup_str(record, "term") or DEFAULT_TERM
+                session = _backup_str(record, "session")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student_id {student_id!r}")
+                present = _backup_int(record, "days_present")
+                absent = _backup_int(record, "days_absent")
+                total = _backup_int(record, "total_days")
+                if min(present, absent) < 0 or total <= 0:
+                    raise ValueError(
+                        "attendance days must be >= 0 and total_days > 0"
+                    )
+                if present + absent > total:
+                    raise ValueError(
+                        "days_present + days_absent exceeds total_days"
+                    )
+            except ValueError as exc:
+                report["errors"].append(f"attendance[{index}]: {exc}")
+                continue
+            note(
+                "attendance", (student_id, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                Attendance.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    term=term, session=session,
+                    defaults={
+                        "days_present": present,
+                        "days_absent": absent,
+                        "total_days": total,
+                    },
+                )
+        # -- domain ratings ------------------------------------------
+        for index, record in enumerate(records("domain_ratings")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                term = _backup_str(record, "term") or DEFAULT_TERM
+                session = _backup_str(record, "session")
+                domain = _backup_str(record, "domain")
+                trait = _backup_str(record, "trait")
+                rating = _backup_int(record, "rating")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student_id {student_id!r}")
+                if domain not in _DOMAIN_KEYS:
+                    raise ValueError(f"unknown domain {domain!r}")
+                if not trait:
+                    raise ValueError("trait must not be empty")
+                if not 1 <= rating <= 5:
+                    raise ValueError("rating must be from 1 to 5")
+            except ValueError as exc:
+                report["errors"].append(f"domain_ratings[{index}]: {exc}")
+                continue
+            note(
+                "domain_ratings",
+                (student_id, term, session, domain, trait),
+                dict(record), index,
+            )
+            if not dry_run:
+                DomainRating.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    term=term, session=session, domain=domain,
+                    trait=trait, defaults={"rating": rating},
+                )
+        # -- remarks ---------------------------------------------------
+        for index, record in enumerate(records("remarks")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                term = _backup_str(record, "term") or DEFAULT_TERM
+                session = _backup_str(record, "session")
+                role = _backup_str(record, "role")
+                text = record.get("text")
+                author_label = _backup_str(record, "author_label")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student_id {student_id!r}")
+                if role not in ("class_teacher", "principal"):
+                    raise ValueError(f"unknown role {role!r}")
+                if not isinstance(text, str) or not text.strip():
+                    raise ValueError("text must not be empty")
+                if not author_label:
+                    raise ValueError("author_label must not be empty")
+            except ValueError as exc:
+                report["errors"].append(f"remarks[{index}]: {exc}")
+                continue
+            note(
+                "remarks", (student_id, term, session, role),
+                dict(record), index,
+            )
+            if not dry_run:
+                Remark.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    term=term, session=session, role=role,
+                    defaults={"text": text, "author_label": author_label},
+                )
+        # -- promotions ------------------------------------------------
+        for index, record in enumerate(records("promotions")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                term = _backup_str(record, "term") or DEFAULT_TERM
+                session = _backup_str(record, "session")
+                decision = _backup_str(record, "decision")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student_id {student_id!r}")
+                if decision not in ("promoted", "not_promoted", "review"):
+                    raise ValueError(f"unknown decision {decision!r}")
+                reasons = record.get("reasons") or []
+                failed = record.get("failed_subjects") or []
+                if not isinstance(reasons, list) or not isinstance(failed, list):
+                    raise ValueError(
+                        "reasons/failed_subjects must be lists"
+                    )
+                average = record.get("average")
+                if average is not None and not _is_number(average):
+                    raise ValueError("average must be a number or null")
+                finalized = record.get("finalized", False)
+                if not isinstance(finalized, bool):
+                    raise ValueError("finalized must be true or false")
+                finalized_at = _parse_backup_datetime(
+                    record.get("finalized_at")
+                )
+            except ValueError as exc:
+                report["errors"].append(f"promotions[{index}]: {exc}")
+                continue
+            note(
+                "promotions", (student_id, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                PromotionDecision.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    term=term, session=session,
+                    defaults={
+                        "decision": decision,
+                        "reasons": [str(item) for item in reasons],
+                        "average": average,
+                        "failed_subjects": [str(item) for item in failed],
+                        "finalized": finalized,
+                        "finalized_at": finalized_at,
+                    },
+                )
+        # -- school settings -------------------------------------------
+        settings_record = payload.get("school_settings")
+        if settings_record is not None:
+            try:
+                cleaned = clean_school_settings(settings_record)
+            except ValueError as exc:
+                report["errors"].append(f"school_settings: {exc}")
+            else:
+                if SchoolSettings.objects.exists():
+                    report["updated"]["school_settings"] += 1
+                else:
+                    report["created"]["school_settings"] += 1
+                if not dry_run:
+                    row = school_settings_row() or SchoolSettings()
+                    for field, value in cleaned.items():
+                        setattr(row, field, value)
+                    row.save()
+        # -- audit -------------------------------------------------------
+        for index, record in enumerate(records("audit")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                action = _backup_str(record, "action")
+                if not action:
+                    raise ValueError("action must not be empty")
+                actor_label = _backup_str(record, "actor_label")
+                student_id = record.get("student_id")
+                if student_id is not None and not isinstance(student_id, str):
+                    raise ValueError("student_id must be a string or null")
+                detail = record.get("detail") or ""
+                if not isinstance(detail, str):
+                    raise ValueError("detail must be a string")
+                created_at = _parse_backup_datetime(record.get("created_at"))
+            except ValueError as exc:
+                report["errors"].append(f"audit[{index}]: {exc}")
+                continue
+            if student_id and student_id not in known["students"]:
+                report["conflicts"].append(
+                    f"audit[{index}]: student {student_id!r} not found; "
+                    "entry restored without a student link"
+                )
+                student_id = None
+            key = (
+                action, actor_label, student_id, detail,
+                _iso_or_none(created_at),
+            )
+            created = note("audit", key, dict(record), index)
+            if not dry_run and created:
+                row = AuditLog.objects.create(
+                    action=action,
+                    actor_label=actor_label,
+                    student=(
+                        Student.objects.filter(
+                            student_id=student_id
+                        ).first() if student_id else None
+                    ),
+                    detail=detail,
+                )
+                if created_at is not None:
+                    AuditLog.objects.filter(pk=row.pk).update(
+                        created_at=created_at
+                    )
+
+    if dry_run:
+        run()
+    else:
+        with transaction.atomic():
+            run()
+            _write_audit(
+                "backup_imported",
+                actor=actor,
+                detail=(
+                    f"Backup restore applied: created "
+                    f"{sum(report['created'].values())}, updated "
+                    f"{sum(report['updated'].values())}, conflicts "
+                    f"{len(report['conflicts'])}, errors "
+                    f"{len(report['errors'])}."
+                ),
+            )
+    return finish()
+
+
+# --- Audit viewer + health --------------------------------------------------
+
+def audit_entries(action="", actor="", date_from=None, date_to=None,
+                  limit=200):
+    """Filtered audit rows, newest first.
+
+    ``actor`` matches the stored actor label or the linked user's
+    username (case-insensitive substring). ``date_from``/``date_to``
+    are ``datetime.date`` values, inclusive on both ends. ``limit``
+    caps the rows returned (``None`` for all matching).
+    """
+    from django.db.models import Q
+
+    from .models import AuditLog
+
+    rows = AuditLog.objects.select_related("actor", "student").order_by(
+        "-created_at", "-id"
+    )
+    action = (action or "").strip()
+    if action:
+        rows = rows.filter(action=action)
+    actor = (actor or "").strip()
+    if actor:
+        rows = rows.filter(
+            Q(actor_label__icontains=actor)
+            | Q(actor__username__icontains=actor)
+        )
+    if date_from is not None:
+        rows = rows.filter(created_at__date__gte=date_from)
+    if date_to is not None:
+        rows = rows.filter(created_at__date__lte=date_to)
+    if limit is not None:
+        limit = int(limit)
+        if limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        rows = rows[:limit]
+    return rows
+
+
+def audit_actions() -> list:
+    """Distinct audit action names present, sorted (filter choices)."""
+    from .models import AuditLog
+
+    return sorted(
+        AuditLog.objects.values_list("action", flat=True).distinct()
+    )
+
+
+def audit_csv_text(entries) -> str:
+    """Audit entries as CSV text (header: created_at,action,...)."""
+    import csv
+    import io
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(
+        ["created_at", "action", "actor", "student_id", "detail"]
+    )
+    for entry in entries:
+        writer.writerow([
+            _iso_or_none(_row_value(entry, "created_at")) or "",
+            _row_value(entry, "action", ""),
+            _row_value(entry, "actor_label", "")
+            or _actor_label(_row_value(entry, "actor")),
+            (
+                entry.student.student_id
+                if getattr(entry, "student_id", None)
+                and getattr(entry, "student", None) is not None
+                else _row_value(entry, "student_id", "") or ""
+            ),
+            _row_value(entry, "detail", ""),
+        ])
+    return out.getvalue()
+
+
+def ai_configured() -> bool:
+    """True when a real AI provider key is present in env/settings.
+
+    Presence only -- the key value is never returned, logged or
+    included in any payload.
+    """
+    return bool(os.environ.get(ENV_API_KEY) or _setting(ENV_API_KEY, None))
+
+
+def health_status() -> dict:
+    """Service health: version, database, AI presence, headline counts.
+
+    ``db_ok`` is a real database round-trip (connect, then the count
+    queries below -- the ORM probe this layer uses instead of raw
+    SQL, which the codebase forbids outside migrations). Counts are
+    ``None`` when the database cannot be read, never invented zeroes.
+    """
+    from eduassess import __version__ as app_version
+
+    db_ok = False
+    counts = {"students": None, "classes": None, "pending_approvals": None}
+    try:
+        from django.db import connection
+
+        connection.ensure_connection()
+        from .models import CommentApproval, SchoolClass, Student
+
+        counts = {
+            "students": Student.objects.filter(is_active=True).count(),
+            "classes": SchoolClass.objects.count(),
+            "pending_approvals": CommentApproval.objects.filter(
+                status=STATUS_PENDING
+            ).count(),
+        }
+        db_ok = True
+    except Exception:
+        db_ok = False
+        counts = {
+            "students": None, "classes": None, "pending_approvals": None
+        }
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "version": app_version,
+        "app_version": app_version,
+        "db_ok": db_ok,
+        "ai_configured": ai_configured(),
+        "counts": counts,
     }

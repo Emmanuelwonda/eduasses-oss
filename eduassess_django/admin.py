@@ -9,7 +9,7 @@ from django.contrib import admin
 from .models import (
     ApiKey, Attendance, AuditLog, CommentApproval, DomainRating,
     GuardianAccessLink, NotificationOutbox, PromotionDecision, Remark,
-    SchoolClass, Score, Student, Subject,
+    SchoolClass, SchoolSettings, Score, Student, Subject,
 )
 
 
@@ -199,3 +199,22 @@ class NotificationOutboxAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(SchoolSettings)
+class SchoolSettingsAdmin(admin.ModelAdmin):
+    # Singleton: staff normally edit via the school-settings page,
+    # which prefills effective values; the admin inspects/edits the
+    # same single row. Validation is the model's clean().
+    list_display = (
+        "ca_weight", "exam_weight", "ca_max", "exam_max",
+        "updated_by", "updated_at",
+    )
+    readonly_fields = ("created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        return not SchoolSettings.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        # Deleting reverts to Django settings/defaults; allow it.
+        return True

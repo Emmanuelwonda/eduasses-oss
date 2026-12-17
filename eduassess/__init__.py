@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -20,6 +20,10 @@ from .domains import (
 )
 from .gradebook import class_summary, grade_for, rank_students, weighted_total
 from .transcript import build_transcript
+from .xlsx_io import (
+    export_broadsheet_xlsx, export_results_xlsx, export_students_xlsx,
+    import_students_xlsx, read_xlsx, validate_students_xlsx, write_xlsx,
+)
 from .pdf_report import render_report_card_pdf
 from .models import EXAMPLE_BANDS, GradeBand, GradingConfig, Student, SubjectScore
 
@@ -35,4 +39,7 @@ __all__ = [
     "AttendanceSummary", "DomainConfig", "DomainRating", "PromotionDecision",
     "PromotionRules", "Remark", "ReportCardExtras", "evaluate_promotion",
     "build_transcript",
+    "write_xlsx", "read_xlsx", "import_students_xlsx",
+    "validate_students_xlsx", "export_students_xlsx",
+    "export_results_xlsx", "export_broadsheet_xlsx",
 ]

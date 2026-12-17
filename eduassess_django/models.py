@@ -642,3 +642,99 @@ class NotificationOutbox(models.Model):
             f"{self.channel} notification to {self.recipient or '(no recipient)'} "
             f"({period}): {self.status}"
         )
+
+
+# ---------------------------------------------------------------------------
+# v0.7: school settings singleton
+# ---------------------------------------------------------------------------
+
+class SchoolSettings(models.Model):
+    """School-wide grading/domain/promotion settings (singleton, pk=1).
+
+    Resolution order lives in ``services.effective_school_settings``:
+    this row when it exists, then ``EDUASSESS_*`` Django settings,
+    then the core defaults. With no row, behaviour is exactly the
+    pre-v0.7 behaviour. The JSON fields are empty by default, meaning
+    "fall back" for that piece; weights/maximums always apply once a
+    row exists. Validation (weights sum to 100, bands sorted and
+    non-overlapping within 0..100, trait names non-empty, promotion
+    numbers in range) is ``services.school_settings_errors`` so the
+    model, the settings page and backup restore share one rule set.
+    """
+
+    ca_weight = models.FloatField(default=40.0)
+    exam_weight = models.FloatField(default=60.0)
+    ca_max = models.FloatField(default=40.0)
+    exam_max = models.FloatField(default=60.0)
+    grade_bands = models.JSONField(
+        default=list, blank=True,
+        help_text=(
+            '[{"label": "A", "minimum": 70, "maximum": 100}, ...], '
+            "highest band first. Empty = core example bands."
+        ),
+    )
+    domain_traits = models.JSONField(
+        default=dict, blank=True,
+        help_text=(
+            '{"affective": [...], "psychomotor": [...]}. '
+            "Empty = EDUASSESS_DOMAIN_TRAITS setting / core examples."
+        ),
+    )
+    promotion_rules = models.JSONField(
+        default=dict, blank=True,
+        help_text=(
+            '{"min_average": 40, "max_failed_subjects": 2, '
+            '"pass_mark": 40, "core_subjects": [...], '
+            '"core_pass_mark": 40}. Empty = EDUASSESS_PROMOTION_RULES '
+            "setting / core defaults."
+        ),
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_school_settings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "school settings"
+        verbose_name_plural = "school settings"
+
+    def clean(self):
+        super().clean()
+        from .services import school_settings_errors
+
+        errors = school_settings_errors({
+            "ca_weight": self.ca_weight,
+            "exam_weight": self.exam_weight,
+            "ca_max": self.ca_max,
+            "exam_max": self.exam_max,
+            "grade_bands": self.grade_bands,
+            "domain_traits": self.domain_traits,
+            "promotion_rules": self.promotion_rules,
+        })
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        # Singleton: there is only ever one settings row.
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        """The stored row, or an unsaved instance carrying defaults.
+
+        Reading settings never writes: the row is created only when
+        staff actually save the school-settings page (or a backup
+        restore brings one).
+        """
+        return cls.objects.order_by("pk").first() or cls()
+
+    def __str__(self):
+        return (
+            f"School settings (CA {self.ca_weight:g}% / exam "
+            f"{self.exam_weight:g}%, maximums {self.ca_max:g}/"
+            f"{self.exam_max:g})"
+        )

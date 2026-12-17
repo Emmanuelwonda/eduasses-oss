@@ -1,13 +1,14 @@
 {% extends "eduassess_django/base.html" %}
-{% block title %}Import scores CSV - EduAssess{% endblock %}
+{% block title %}Import scores CSV/XLSX - EduAssess{% endblock %}
 {% block content %}
-<h1>Import scores CSV</h1>
+<h1>Import scores CSV or XLSX</h1>
 <p>
   One row per student-subject, with header:
   <code>student_id,name,class_name,subject,ca_score,exam_score,ca_max,exam_max,term,session</code>
   (<code>ca_max</code>/<code>exam_max</code> may be left blank, defaulting to 40/60;
   <code>term</code>/<code>session</code> columns are optional and win over the
-  fallback values below).
+  fallback values below). A <code>.xlsx</code> spreadsheet with the same
+  columns in its first sheet works too, with the same validation.
   Re-importing updates existing students and scores instead of duplicating them.
 </p>
 {% if dry_run_report %}

@@ -12,14 +12,19 @@ MAX_CSV_BYTES = 5 * 1024 * 1024  # 5 MiB is generous for a class CSV.
 
 
 class CSVImportForm(forms.Form):
-    """Upload a scores CSV in the core ``eduassess.csv_io`` format."""
+    """Upload scores as CSV (core ``csv_io``) or XLSX (core ``xlsx_io``).
+
+    Both formats carry the same columns and the same validation; the
+    view detects XLSX by extension or ZIP magic bytes. The field
+    keeps its historical ``csv_file`` name.
+    """
 
     csv_file = forms.FileField(
-        label="Scores CSV",
+        label="Scores CSV or XLSX",
         help_text=(
             "Columns: student_id,name,class_name,subject,ca_score,"
             "exam_score,ca_max,exam_max,term,session (ca_max/exam_max/"
-            "term/session optional; CSV term/session win over the "
+            "term/session optional; file term/session win over the "
             "fallback values below)."
         ),
     )
@@ -37,10 +42,14 @@ class CSVImportForm(forms.Form):
     def clean_csv_file(self):
         upload = self.cleaned_data["csv_file"]
         if upload.size > MAX_CSV_BYTES:
-            raise forms.ValidationError("CSV file is too large (maximum 5 MiB).")
+            raise forms.ValidationError(
+                "File is too large (maximum 5 MiB)."
+            )
         name = (upload.name or "").lower()
-        if name and not name.endswith(".csv"):
-            raise forms.ValidationError("Please upload a .csv file.")
+        if name and not name.endswith((".csv", ".xlsx")):
+            raise forms.ValidationError(
+                "Please upload a .csv or .xlsx file."
+            )
         return upload
 
     def clean_term(self):
@@ -313,3 +322,186 @@ class NotificationForm(forms.Form):
 
     def clean_session(self):
         return services.normalise_session(self.cleaned_data["session"])
+
+
+MAX_BACKUP_BYTES = 20 * 1024 * 1024  # 20 MiB is generous for a school JSON.
+
+
+class SchoolSettingsForm(forms.Form):
+    """Edit the SchoolSettings singleton (v0.7).
+
+    JSON fields are edited as text and validated by
+    ``services.school_settings_errors`` -- the same rules the model
+    and backup restore use. Blank JSON means "fall back" for that
+    piece (Django settings, then core defaults).
+    """
+
+    ca_weight = forms.FloatField(
+        label="CA weight (%)", min_value=0, max_value=100,
+        help_text="CA weight + exam weight must equal 100.",
+    )
+    exam_weight = forms.FloatField(
+        label="Exam weight (%)", min_value=0, max_value=100,
+    )
+    ca_max = forms.FloatField(
+        label="CA maximum mark", min_value=0,
+        help_text="Highest CA mark the score grid accepts.",
+    )
+    exam_max = forms.FloatField(
+        label="Exam maximum mark", min_value=0,
+        help_text="Highest exam mark the score grid accepts.",
+    )
+    grade_bands = forms.CharField(
+        label="Grade bands (JSON)",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 8}),
+        help_text=(
+            '[{"label": "A", "minimum": 70, "maximum": 100}, ...], '
+            "highest band first, no overlaps, within 0..100. "
+            "Blank = core example bands."
+        ),
+    )
+    domain_traits = forms.CharField(
+        label="Domain traits (JSON)",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 6}),
+        help_text=(
+            '{"affective": [...], "psychomotor": [...]}. Blank = '
+            "EDUASSESS_DOMAIN_TRAITS setting / core examples."
+        ),
+    )
+    promotion_rules = forms.CharField(
+        label="Promotion rules (JSON)",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 6}),
+        help_text=(
+            '{"min_average": 40, "max_failed_subjects": 2, '
+            '"pass_mark": 40, "core_subjects": [...], '
+            '"core_pass_mark": 40}. Blank = EDUASSESS_PROMOTION_RULES '
+            "setting / core defaults."
+        ),
+    )
+
+    def _clean_json(self, field, empty):
+        import json
+
+        raw = (self.cleaned_data.get(field) or "").strip()
+        if not raw:
+            return empty
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise forms.ValidationError(f"Not valid JSON: {exc}")
+
+    def clean_grade_bands(self):
+        return self._clean_json("grade_bands", [])
+
+    def clean_domain_traits(self):
+        return self._clean_json("domain_traits", {})
+
+    def clean_promotion_rules(self):
+        return self._clean_json("promotion_rules", {})
+
+    def clean(self):
+        cleaned = super().clean()
+        values = {
+            field: cleaned.get(field)
+            for field in (
+                "ca_weight", "exam_weight", "ca_max", "exam_max",
+                "grade_bands", "domain_traits", "promotion_rules",
+            )
+            if cleaned.get(field) is not None
+        }
+        for field, messages in services.school_settings_errors(
+            values
+        ).items():
+            for message in messages:
+                self.add_error(field, message)
+        return cleaned
+
+    def settings_values(self) -> dict:
+        """Cleaned values ready for ``services.save_school_settings``."""
+        return {
+            field: self.cleaned_data[field]
+            for field in (
+                "ca_weight", "exam_weight", "ca_max", "exam_max",
+                "grade_bands", "domain_traits", "promotion_rules",
+            )
+        }
+
+
+class BackupRestoreForm(forms.Form):
+    """Upload a backup JSON for dry-run validation or confirmed restore.
+
+    Restoring is two steps on purpose: dry-run first (the default),
+    review the report, then re-upload the same file with the
+    confirmation ticked to apply. Nothing is stashed server-side
+    between the steps.
+    """
+
+    backup_file = forms.FileField(
+        label="Backup JSON",
+        help_text="A backup downloaded from this page or the "
+                  "export_backup management command.",
+    )
+    action = forms.ChoiceField(
+        label="Step",
+        choices=[
+            ("dry_run", "Dry run only (validate, change nothing)"),
+            ("apply", "Apply restore (after reviewing a dry run)"),
+        ],
+        initial="dry_run",
+        widget=forms.RadioSelect,
+    )
+    confirm = forms.BooleanField(
+        label="I reviewed the dry-run report and want to apply this restore",
+        required=False,
+    )
+
+    def clean_backup_file(self):
+        upload = self.cleaned_data["backup_file"]
+        if upload.size > MAX_BACKUP_BYTES:
+            raise forms.ValidationError(
+                "Backup file is too large (maximum 20 MiB)."
+            )
+        name = (upload.name or "").lower()
+        if name and not name.endswith(".json"):
+            raise forms.ValidationError("Please upload a .json backup file.")
+        return upload
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("action") == "apply" and not cleaned.get("confirm"):
+            self.add_error(
+                "confirm",
+                "Tick the confirmation after reviewing a dry-run "
+                "report of this same file.",
+            )
+        return cleaned
+
+
+class AuditFilterForm(forms.Form):
+    """Filters for the audit viewer / CSV export (all optional)."""
+
+    action = forms.CharField(label="Action", max_length=50, required=False)
+    actor = forms.CharField(
+        label="Actor contains", max_length=200, required=False,
+    )
+    date_from = forms.DateField(
+        label="From date", required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+        help_text="Inclusive, YYYY-MM-DD.",
+    )
+    date_to = forms.DateField(
+        label="To date", required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+        help_text="Inclusive, YYYY-MM-DD.",
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        date_from = cleaned.get("date_from")
+        date_to = cleaned.get("date_to")
+        if date_from and date_to and date_from > date_to:
+            self.add_error("date_to", "To date is before from date.")
+        return cleaned

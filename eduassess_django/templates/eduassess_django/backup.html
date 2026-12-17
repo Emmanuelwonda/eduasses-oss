@@ -1,0 +1,52 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Backup and restore - EduAssess{% endblock %}
+{% block content %}
+<h1>Backup and restore</h1>
+
+<h2>Download a backup</h2>
+<p>
+  One JSON file with classes, students, subjects, scores, comment
+  approvals, attendance, domain ratings, remarks, promotions, school
+  settings and the audit log. Keep it somewhere safe &mdash; it
+  contains student records.
+</p>
+<p><strong>Never included:</strong></p>
+<ul>
+  {% for item in excluded %}<li>{{ item }}</li>{% endfor %}
+</ul>
+<p><a href="{% url 'eduassess:backup_download' %}">Download backup JSON</a></p>
+
+<h2>Restore a backup</h2>
+<p>
+  Restoring upserts by natural keys (student ID, subject name, class,
+  term/session), so restoring the same backup twice updates in place
+  instead of duplicating. Step 1 is a dry run that changes nothing.
+  Review its report, then step 2: re-upload the same file, choose
+  &ldquo;Apply restore&rdquo; and tick the confirmation.
+</p>
+
+{% if report %}
+<h3>{% if report.dry_run %}Dry-run report (nothing was changed){% else %}Restore report{% endif %}</h3>
+<table>
+  <tr><th>Section</th><th>{% if report.dry_run %}Would create{% else %}Created{% endif %}</th><th>{% if report.dry_run %}Would update{% else %}Updated{% endif %}</th></tr>
+  {% for row in report_sections %}
+  <tr><td>{{ row.section }}</td><td>{{ row.created }}</td><td>{{ row.updated }}</td></tr>
+  {% endfor %}
+  <tr><th>Total</th><th>{{ report.created_total }}</th><th>{{ report.updated_total }}</th></tr>
+</table>
+{% if report.conflicts %}
+<p><strong>Conflicts ({{ report.conflicts|length }}):</strong></p>
+<ul>{% for conflict in report.conflicts %}<li>{{ conflict }}</li>{% endfor %}</ul>
+{% endif %}
+{% if report.errors %}
+<p><strong>Errors ({{ report.errors|length }}) &mdash; those records were skipped:</strong></p>
+<ul>{% for error in report.errors %}<li>{{ error }}</li>{% endfor %}</ul>
+{% endif %}
+{% endif %}
+
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Run</button>
+</form>
+{% endblock %}

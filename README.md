@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.6.0). It is built
+> **Honest status:** this is a new project (v0.7.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -31,6 +31,31 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v0.7
+
+- **Score entry grid** — staff enter CA/exam for a whole class +
+  subject + term in one keyboard-friendly table. Blank never becomes
+  zero; valid rows save even when others error (partial save with a
+  per-student error summary); every batch is audited.
+- **Excel (.xlsx) import/export, zero dependency** —
+  `eduassess.xlsx_io` reads/writes `.xlsx` with only the standard
+  library. `results.xlsx`/`broadsheet.xlsx` downloads; the import
+  page accepts `.xlsx` with the same dry-run validation as CSV.
+  Formulas are never executed (cached values only; uncached
+  formulas are rejected), macros are ignored.
+- **Backup/restore** — versioned JSON export (staff page +
+  `export_backup`/`import_backup` commands) with secrets excluded
+  entirely (API keys, guardian token hashes, recipients named in
+  the payload's `excluded` list). Restore dry-runs first with a
+  conflict report, then applies idempotently.
+- **Audit viewer/export, health, school settings** — filterable
+  audit log with CSV export; `api/health/` (version, DB ok, AI
+  configured yes/no without the key, counts); database-backed
+  school settings (weighting, bands, traits, promotion rules,
+  migration `0006`) with validation and fallback to Django
+  settings/defaults. See
+  [docs/data-portability.md](docs/data-portability.md).
 
 ## What's in v0.6
 
