@@ -1,0 +1,140 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Subject registration - EduAssess{% endblock %}
+{% block content %}
+<h1>Subject registration</h1>
+<p>
+  Register a whole class for subjects, or add electives for one
+  student, for a term and session. Assigning is idempotent &mdash;
+  re-running creates no duplicates and removes nothing; removal is
+  always the explicit button below. While a student has any
+  registrations for a period, only registered subjects count toward
+  their results, broadsheet row and report card; scores in other
+  subjects stay stored and are flagged as import warnings. A
+  student with no registrations keeps the old behaviour: every
+  scored subject counts.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class and school_class.pk == selected_class.pk %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Student
+    <select name="student_pk">
+      <option value="">Choose a student</option>
+      {% for student in students %}
+        <option value="{{ student.pk }}"{% if selected_student and student.pk == selected_student.pk %} selected{% endif %}>{{ student.full_name }} ({{ student.student_id }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+
+<h2>Register a whole class</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="class_bulk">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <label>Class
+    <select name="class_id" required>
+      <option value="">Choose a class</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class and school_class.pk == selected_class.pk %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <fieldset>
+    <legend>Subjects for every active student in the class</legend>
+    {% for subject in subjects %}
+    <label>
+      <input type="checkbox" name="subject_ids" value="{{ subject.pk }}">
+      {{ subject.name }}
+    </label>
+    {% empty %}
+    <p>No subjects yet. Add subjects in the admin first.</p>
+    {% endfor %}
+  </fieldset>
+  <label>
+    <input type="checkbox" name="elective" value="on">
+    Mark these as electives
+  </label>
+  <button type="submit">Register class</button>
+</form>
+
+{% if selected_class %}
+<h2>Registrations in {{ selected_class }} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h2>
+<table>
+  <tr><th>Student</th><th>ID</th><th>Subject</th><th>Elective</th></tr>
+  {% for registration in class_registrations %}
+  <tr>
+    <td>{{ registration.student.full_name }}</td>
+    <td>{{ registration.student.student_id }}</td>
+    <td>{{ registration.subject.name }}</td>
+    <td>{% if registration.is_elective %}Yes{% else %}No{% endif %}</td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="4">No registrations for this class and period yet.</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h2>Student electives</h2>
+{% if selected_student %}
+<p>
+  {{ selected_student.full_name }} ({{ selected_student.student_id }})
+  is registered for {{ student_registrations|length }} subject(s) in
+  {% if session %}{{ session }} &middot; {% endif %}{{ term }}.
+</p>
+<table>
+  <tr><th>Subject</th><th>Elective</th><th>Remove</th></tr>
+  {% for registration in student_registrations %}
+  <tr>
+    <td>{{ registration.subject.name }}</td>
+    <td>{% if registration.is_elective %}Yes{% else %}No{% endif %}</td>
+    <td>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="remove">
+        <input type="hidden" name="term" value="{{ term }}">
+        <input type="hidden" name="session" value="{{ session }}">
+        <input type="hidden" name="class_id" value="{% if selected_class %}{{ selected_class.pk }}{% endif %}">
+        <input type="hidden" name="student_pk" value="{{ selected_student.pk }}">
+        <input type="hidden" name="subject_id" value="{{ registration.subject.pk }}">
+        <button type="submit" aria-label="Remove {{ registration.subject.name }} registration for {{ selected_student.full_name }}">Remove</button>
+      </form>
+    </td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="3">No registrations yet &mdash; every scored subject counts for this student.</td></tr>
+  {% endfor %}
+</table>
+
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="student_electives">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <input type="hidden" name="class_id" value="{% if selected_class %}{{ selected_class.pk }}{% endif %}">
+  <input type="hidden" name="student_pk" value="{{ selected_student.pk }}">
+  <fieldset>
+    <legend>Add electives for {{ selected_student.full_name }}</legend>
+    {% for subject in subjects %}
+    <label>
+      <input type="checkbox" name="subject_ids" value="{{ subject.pk }}">
+      {{ subject.name }}
+    </label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit">Add electives</button>
+</form>
+{% else %}
+<p>Choose a student above to add electives or remove a registration.</p>
+{% endif %}
+{% endblock %}

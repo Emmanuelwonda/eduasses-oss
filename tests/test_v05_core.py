@@ -333,8 +333,8 @@ class PackagingMetadataTests(unittest.TestCase):
     def test_version_consistent(self):
         import eduassess
         import eduassess_django
-        self.assertEqual(eduassess.__version__, "1.1.0")
-        self.assertEqual(eduassess_django.__version__, "1.1.0")
+        self.assertEqual(eduassess.__version__, "1.2.0")
+        self.assertEqual(eduassess_django.__version__, "1.2.0")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## [0.5.0] - 2026-12-17", changelog)
 

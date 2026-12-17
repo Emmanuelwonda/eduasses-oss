@@ -385,9 +385,93 @@ def _write_audit(action, actor=None, student=None, comment_approval=None, detail
     )
 
 
+def registered_subject_ids(db_student, term: Optional[str] = None,
+                           session: Optional[str] = ""):
+    """Registered ``Subject`` pks for a student/period, or ``None``.
+
+    ``None`` means *no* registrations exist for the student in that
+    term/session, which is the pre-v1.2 legacy behaviour: every
+    scored subject counts. A non-empty set means only those subjects
+    count (see ``student_to_core``). Reads the
+    ``subject_registrations`` prefetch cache when present
+    (``ranked_results`` prefetches this period's registrations, so
+    the cohort path stays one query); a prefetch that does not cover
+    the requested period would read as ``None``, the same caveat the
+    scores prefetch already carries.
+    """
+    term = normalise_term(term)
+    session = normalise_session(session)
+    prefetched = getattr(
+        db_student, "_prefetched_objects_cache", {}
+    ).get("subject_registrations")
+    if prefetched is not None:
+        ids = {
+            row.subject_id for row in prefetched
+            if row.term == term and row.session == session
+        }
+        return ids or None
+    if getattr(db_student, "pk", None) is None:
+        return None
+    from .models import StudentSubjectRegistration
+
+    ids = set(
+        StudentSubjectRegistration.objects.filter(
+            student=db_student, term=term, session=session
+        ).values_list("subject_id", flat=True)
+    )
+    return ids or None
+
+
+def derived_attendance_summary(db_student, term: Optional[str] = None,
+                               session: Optional[str] = ""):
+    """Core ``AttendanceSummary`` derived from daily register records.
+
+    Counting rules (v1.2): ``days_present`` = present + late (a late
+    student was at school), ``days_absent`` = absent, and excused
+    days count toward ``total_days`` only -- neither present nor
+    absent, so they lower the percentage without being recorded as
+    absence. ``total_days`` is every daily record stored for the
+    student in the term/session. Returns ``None`` when there are no
+    daily records. An explicit ``Attendance`` summary row for the
+    period takes precedence over this derivation (see
+    ``report_extras``); this function only derives.
+    """
+    from eduassess.domains import AttendanceSummary
+
+    if getattr(db_student, "pk", None) is None:
+        return None
+    from django.db.models import Count
+
+    from .models import AttendanceRecord
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    counts = {
+        row["status"]: row["n"]
+        for row in AttendanceRecord.objects.filter(
+            student=db_student, term=term, session=session
+        ).values("status").annotate(n=Count("id"))
+    }
+    total = sum(counts.values())
+    if not total:
+        return None
+    return AttendanceSummary(
+        days_present=counts.get("present", 0) + counts.get("late", 0),
+        days_absent=counts.get("absent", 0),
+        total_days=total,
+    )
+
+
 def student_to_core(db_student, term: Optional[str] = None,
                     session: Optional[str] = "") -> CoreStudent:
-    """Convert one ``Student`` row (plus its scores for term/session) to core."""
+    """Convert one ``Student`` row (plus its scores for term/session) to core.
+
+    v1.2: when subject registrations exist for the student in this
+    term/session, score rows in unregistered subjects are excluded
+    here, so results, broadsheet, analytics and report cards all
+    count registered subjects only. The score rows themselves stay
+    stored. With no registrations, behaviour is exactly pre-v1.2.
+    """
     term = normalise_term(term)
     session = normalise_session(session)
     prefetched = getattr(
@@ -409,9 +493,13 @@ def student_to_core(db_student, term: Optional[str] = None,
             .select_related("subject")
             .order_by("subject__name")
         )
+    rows = list(rows)
+    registered = registered_subject_ids(db_student, term, session)
+    if registered is not None:
+        rows = [row for row in rows if row.subject_id in registered]
     class_name = db_student.school_class.name if db_student.school_class_id else ""
     return score_rows_to_core_student(
-        db_student.student_id, db_student.full_name, class_name, list(rows),
+        db_student.student_id, db_student.full_name, class_name, rows,
         term=term, session=session,
     )
 
@@ -430,7 +518,7 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
     """
     from django.db.models import Prefetch
 
-    from .models import Score, Student
+    from .models import Score, Student, StudentSubjectRegistration
 
     term = normalise_term(term)
     session = normalise_session(session)
@@ -445,7 +533,16 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
                     .select_related("subject")
                     .order_by("subject__name")
                 ),
-            )
+            ),
+            # v1.2: this period's subject registrations, so
+            # student_to_core's registered-only filtering does not
+            # become one query per student.
+            Prefetch(
+                "subject_registrations",
+                queryset=StudentSubjectRegistration.objects.filter(
+                    term=term, session=session
+                ),
+            ),
         )
     )
     if school_class_id:
@@ -1016,11 +1113,112 @@ def promotion_rules():
     return PromotionRules(**configured)
 
 
-def dry_run_csv(text: str) -> dict:
-    """Validate CSV text without importing: row errors, counts, valid flag."""
+def _parsed_core_students_csv(text: str) -> list:
+    """Core students parsed from CSV text, skipping error rows.
+
+    Uses the core parser's error-collecting internal so a dry run can
+    still warn about the rows that *did* parse; returns ``[]`` if
+    that internal is unavailable in this core checkout.
+    """
+    try:
+        from eduassess.csv_io import _parse_students_csv
+    except ImportError:
+        return []
+    students, _errors, _rows = _parse_students_csv(text)
+    return students
+
+
+def _registration_warnings(core_students, term=None, session="") -> list:
+    """Advisory warnings for scores in unregistered subjects (v1.2).
+
+    One warning per parsed score whose subject is not registered for
+    that student in the row's term/session (the file's own
+    term/session win; ``term``/``session`` are the same fallbacks the
+    import uses). Students with no registrations in the period get
+    no warnings (legacy behaviour: every subject counts). Warnings
+    never affect ``valid``: the score still imports and is stored,
+    it just will not count toward results while registrations exist
+    without it. Shape: ``{"student_id", "subject", "term",
+    "session", "message"}`` -- no line number, because the core
+    parser aggregates rows per student before this check.
+
+    Advisory only: with Django unconfigured, the app registry not
+    ready, or the registration table unavailable, this returns
+    ``[]`` rather than breaking a dry run that previously needed no
+    database at all.
+    """
+    if not core_students:
+        return []
+    try:
+        from django.apps import apps
+        from django.conf import settings
+
+        if not settings.configured or not apps.ready:
+            return []
+        from .models import StudentSubjectRegistration
+
+        registered = {}
+        rows = StudentSubjectRegistration.objects.filter(
+            student__student_id__in=[s.student_id for s in core_students]
+        ).values_list(
+            "student__student_id", "subject__name", "term", "session"
+        )
+        for student_id, subject_name, reg_term, reg_session in rows:
+            registered.setdefault(
+                (student_id, reg_term, reg_session), set()
+            ).add(subject_name)
+    except Exception:
+        return []
+    fallback_term = normalise_term(term)
+    fallback_session = normalise_session(session)
+    warnings = []
+    for core_student in core_students:
+        row_term = normalise_term(
+            getattr(core_student, "term", "") or fallback_term
+        )
+        row_session = normalise_session(
+            getattr(core_student, "session", "") or fallback_session
+        )
+        subjects = registered.get(
+            (core_student.student_id, row_term, row_session)
+        )
+        if not subjects:
+            continue  # no registrations: legacy, nothing to warn about
+        for score in core_student.scores:
+            if score.subject not in subjects:
+                period = f"{row_session} {row_term}".strip()
+                warnings.append({
+                    "student_id": core_student.student_id,
+                    "subject": score.subject,
+                    "term": row_term,
+                    "session": row_session,
+                    "message": (
+                        f"subject {score.subject!r} is not registered "
+                        f"for student {core_student.student_id!r} "
+                        f"({period}); the score will be stored but "
+                        "will not count toward results unless the "
+                        "subject is registered"
+                    ),
+                })
+    return warnings
+
+
+def dry_run_csv(text: str, term=None, session="") -> dict:
+    """Validate CSV text without importing: row errors, counts, valid flag.
+
+    Additive v1.2 key: ``warnings`` (see ``_registration_warnings``)
+    flags scores in subjects the student is not registered for in
+    that term/session. ``term``/``session`` are fallbacks for rows
+    without their own, matching the import. Warnings never make
+    ``valid`` False.
+    """
     from eduassess.csv_io import validate_students_csv
 
-    return validate_students_csv(text)
+    report = validate_students_csv(text)
+    report["warnings"] = _registration_warnings(
+        _parsed_core_students_csv(text), term=term, session=session
+    )
+    return report
 
 
 def report_extras(db_student, term: Optional[str] = None,
@@ -1030,7 +1228,10 @@ def report_extras(db_student, term: Optional[str] = None,
     Only a *finalized* promotion decision is included; drafts and
     unresolved reviews never print. Domain ratings for traits no
     longer in the school's configured list are omitted rather than
-    crashing the report card.
+    crashing the report card. Attendance precedence (v1.2): an
+    explicit ``Attendance`` summary row wins; otherwise the summary
+    is derived from daily ``AttendanceRecord`` rows (see
+    ``derived_attendance_summary`` for the counting rules).
     """
     from eduassess.domains import (
         AttendanceSummary, DomainRating as CoreDomainRating,
@@ -1049,11 +1250,15 @@ def report_extras(db_student, term: Optional[str] = None,
         student=db_student, term=term, session=session
     ).first()
     if row is not None:
+        # Precedence (v1.2): an explicit term summary recorded by
+        # hand wins over the daily register derivation below.
         attendance = AttendanceSummary(
             days_present=row.days_present,
             days_absent=row.days_absent,
             total_days=row.total_days,
         )
+    else:
+        attendance = derived_attendance_summary(db_student, term, session)
 
     ratings = []
     for rating in DomainRating.objects.filter(
@@ -2433,11 +2638,31 @@ def is_xlsx_upload(filename, raw: bytes) -> bool:
     return bool(raw) and raw[:4] == b"PK\x03\x04"
 
 
-def dry_run_xlsx(data: bytes) -> dict:
-    """Validate XLSX bytes without importing (core validate contract)."""
+def dry_run_xlsx(data: bytes, term=None, session="") -> dict:
+    """Validate XLSX bytes without importing (core validate contract).
+
+    Same additive ``warnings`` key as ``dry_run_csv``: scores in
+    subjects the student is not registered for in that term/session
+    are flagged, never invalidated. ``term``/``session`` are
+    fallbacks for rows without their own.
+    """
     from eduassess.xlsx_io import validate_students_xlsx
 
-    return validate_students_xlsx(data)
+    report = validate_students_xlsx(data)
+    core_students = []
+    try:
+        from eduassess.xlsx_io import _rows_to_csv, read_xlsx
+
+        text, _offset = _rows_to_csv(read_xlsx(data))
+        core_students = _parsed_core_students_csv(text)
+    except Exception:
+        # Validation above already reported any unreadable file;
+        # warnings are advisory and must not add a second failure.
+        core_students = []
+    report["warnings"] = _registration_warnings(
+        core_students, term=term, session=session
+    )
+    return report
 
 
 # --- Backup / restore -------------------------------------------------------
@@ -2465,6 +2690,10 @@ BACKUP_SECTIONS = (
     # keys; no passwords -- restore links only to users that already
     # exist). Old backups without this section still restore.
     "teacher_assignments",
+    # v1.2 daily register, subject registrations, promotion-batch
+    # records (natural keys; staff links restore as labels only).
+    # Old backups without these sections still restore.
+    "attendance_records", "subject_registrations", "promotion_records",
     "school_settings", "audit",
 )
 
@@ -2485,9 +2714,10 @@ def export_backup(include_audit: bool = True) -> dict:
     from eduassess import __version__ as app_version
 
     from .models import (
-        Attendance, AuditLog, CommentApproval, DomainRating,
-        PromotionDecision, Remark, SchoolClass, SchoolSettings, Score,
-        Student, Subject, TeacherAssignment,
+        Attendance, AttendanceRecord, AuditLog, CommentApproval,
+        DomainRating, PromotionDecision, PromotionRecord, Remark,
+        SchoolClass, SchoolSettings, Score, Student,
+        StudentSubjectRegistration, Subject, TeacherAssignment,
     )
 
     settings_row = SchoolSettings.objects.order_by("pk").first()
@@ -2611,6 +2841,58 @@ def export_backup(include_audit: bool = True) -> dict:
             }
             for row in TeacherAssignment.objects.select_related(
                 "user", "school_class", "subject"
+            )
+        ],
+        "attendance_records": [
+            {
+                "student_id": row.student.student_id,
+                "date": row.date.isoformat(),
+                "term": row.term,
+                "session": row.session,
+                "status": row.status,
+                "marked_by_label": _actor_label(row.marked_by),
+            }
+            for row in AttendanceRecord.objects.select_related(
+                "student", "marked_by"
+            )
+        ],
+        "subject_registrations": [
+            {
+                "student_id": row.student.student_id,
+                "subject_name": row.subject.name,
+                "term": row.term,
+                "session": row.session,
+                "is_elective": row.is_elective,
+            }
+            for row in StudentSubjectRegistration.objects.select_related(
+                "student", "subject"
+            )
+        ],
+        "promotion_records": [
+            {
+                "student_id": row.student.student_id,
+                "term": row.term,
+                "session": row.session,
+                "decision": row.decision,
+                "engine_decision": row.engine_decision,
+                "overridden": row.overridden,
+                "override_reason": row.override_reason,
+                "from_class_name": (
+                    row.from_class.name if row.from_class_id else None
+                ),
+                "from_class_academic_year": (
+                    row.from_class.academic_year if row.from_class_id else None
+                ),
+                "to_class_name": (
+                    row.to_class.name if row.to_class_id else None
+                ),
+                "to_class_academic_year": (
+                    row.to_class.academic_year if row.to_class_id else None
+                ),
+                "applied_by_label": _actor_label(row.applied_by),
+            }
+            for row in PromotionRecord.objects.select_related(
+                "student", "from_class", "to_class", "applied_by"
             )
         ],
         "school_settings": (
@@ -2743,9 +3025,10 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from django.db import transaction
 
     from .models import (
-        Attendance, AuditLog, CommentApproval, DomainRating,
-        PromotionDecision, Remark, SchoolClass, SchoolSettings, Score,
-        Student, Subject, TeacherAssignment,
+        Attendance, AttendanceRecord, AuditLog, CommentApproval,
+        DomainRating, PromotionDecision, PromotionRecord, Remark,
+        SchoolClass, SchoolSettings, Score, Student,
+        StudentSubjectRegistration, Subject, TeacherAssignment,
     )
 
     report = {
@@ -2825,6 +3108,25 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
             TeacherAssignment.objects.values_list(
                 "user__username", "school_class__name",
                 "school_class__academic_year", "subject__name",
+            )
+        },
+        "attendance_records": {
+            (sid, day.isoformat())
+            for sid, day in AttendanceRecord.objects.values_list(
+                "student__student_id", "date"
+            )
+        },
+        "subject_registrations": {
+            (sid, subject, term, session)
+            for sid, subject, term, session in
+            StudentSubjectRegistration.objects.values_list(
+                "student__student_id", "subject__name", "term", "session"
+            )
+        },
+        "promotion_records": {
+            (sid, term, session)
+            for sid, term, session in PromotionRecord.objects.values_list(
+                "student__student_id", "term", "session"
             )
         },
         "audit": {
@@ -3251,6 +3553,139 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                         Subject.objects.get(name=subject_name)
                         if subject_name else None
                     ),
+                )
+        # -- v1.2 sections (absent in old backups) -------------------
+        for index, record in enumerate(records("attendance_records")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                day_text = _backup_str(record, "date")
+                status = _backup_str(record, "status")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student {student_id!r}")
+                from datetime import date as _date
+
+                try:
+                    day = _date.fromisoformat(day_text)
+                except ValueError:
+                    raise ValueError(f"date {day_text!r} is not YYYY-MM-DD")
+                if status not in AttendanceRecord.Status.values:
+                    raise ValueError(f"unknown status {status!r}")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"attendance_records[{index}]: {exc}"
+                )
+                continue
+            note(
+                "attendance_records", (student_id, day_text),
+                dict(record), index,
+            )
+            if not dry_run:
+                AttendanceRecord.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    date=day,
+                    defaults={
+                        "term": normalise_term(
+                            _backup_str(record, "term") or None
+                        ),
+                        "session": _backup_str(record, "session"),
+                        "status": status,
+                    },
+                )
+        for index, record in enumerate(records("subject_registrations")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                subject_name = _backup_str(record, "subject_name")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student {student_id!r}")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(f"unknown subject {subject_name!r}")
+                term = normalise_term(_backup_str(record, "term") or None)
+                session = _backup_str(record, "session")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"subject_registrations[{index}]: {exc}"
+                )
+                continue
+            note(
+                "subject_registrations",
+                (student_id, subject_name, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                StudentSubjectRegistration.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    subject=Subject.objects.get(name=subject_name),
+                    term=term, session=session,
+                    defaults={
+                        "is_elective": bool(record.get("is_elective")),
+                    },
+                )
+        for index, record in enumerate(records("promotion_records")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                decision = _backup_str(record, "decision")
+                engine = _backup_str(record, "engine_decision") or decision
+                overridden = bool(record.get("overridden"))
+                reason = _backup_str(record, "override_reason")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student {student_id!r}")
+                if decision not in PromotionDecision.Decision.values:
+                    raise ValueError(f"unknown decision {decision!r}")
+                if engine not in PromotionDecision.Decision.values:
+                    raise ValueError(f"unknown engine_decision {engine!r}")
+                if overridden and not reason:
+                    raise ValueError(
+                        "overridden record needs an override_reason"
+                    )
+                term = normalise_term(_backup_str(record, "term") or None)
+                session = _backup_str(record, "session")
+                class_refs = {}
+                for label in ("from", "to"):
+                    name = _backup_str(record, f"{label}_class_name")
+                    year = _backup_str(
+                        record, f"{label}_class_academic_year"
+                    )
+                    if name and (name, year) not in known["classes"]:
+                        raise ValueError(
+                            f"{label} class {name!r} ({year!r}) is not "
+                            "in the backup or the database"
+                        )
+                    class_refs[label] = (name, year)
+            except ValueError as exc:
+                report["errors"].append(
+                    f"promotion_records[{index}]: {exc}"
+                )
+                continue
+            note(
+                "promotion_records", (student_id, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                def _class_or_none(ref):
+                    name, year = ref
+                    if not name:
+                        return None
+                    return SchoolClass.objects.get(
+                        name=name, academic_year=year
+                    )
+
+                PromotionRecord.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    term=term, session=session,
+                    defaults={
+                        "decision": decision,
+                        "engine_decision": engine,
+                        "overridden": overridden,
+                        "override_reason": reason,
+                        "from_class": _class_or_none(class_refs["from"]),
+                        "to_class": _class_or_none(class_refs["to"]),
+                    },
                 )
         # -- school settings -------------------------------------------
         settings_record = payload.get("school_settings")

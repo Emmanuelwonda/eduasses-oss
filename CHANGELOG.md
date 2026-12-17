@@ -5,6 +5,54 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the v1.1.0 additions. Still synthetic data only, mock
+AI provider by default, no live school users or pilot, and no
+real-provider evaluation yet (issue #4). See
+docs/register-registration-promotion-rollover.md.
+
+### Added
+- Daily attendance register: `AttendanceRecord` model (student,
+  date, term/session, present/absent/late/excused, marked_by;
+  migration `0010`), whole-class register grid
+  (`attendance-register/`, default present, bulk save, audit),
+  per-class CSV export with formula-injection escaping,
+  teacher-scope respected. Report-card attendance precedence: an
+  explicit term summary wins; otherwise the summary is derived
+  from daily records (present+late = present, absent = absent,
+  excused counts toward total only).
+- Subject registration/electives: `StudentSubjectRegistration`
+  model (migration `0010`), class bulk-assign + per-student
+  electives UI (`subject-registration/`) and
+  `api/subject-registrations/` (staff-session writes), idempotent
+  and audited. When registrations exist for a student/period,
+  only registered subjects count toward results/broadsheet/
+  analytics/report; unregistered-subject scores are kept and
+  flagged as import dry-run `warnings` (never silent drops,
+  never invalid). No registrations = pre-v1.2 behaviour.
+- Promotion batch workflow: `promotion-batch/` preview of engine
+  decisions with reasons (writes nothing), staff confirm with
+  per-student overrides (mandatory recorded reason, incl.
+  resolving `review`), apply finalizes via the approver gate,
+  moves promoted students to the target class, writes
+  `PromotionRecord` audit rows, idempotent re-apply.
+  `promotion_batch` management command, dry-run by default.
+- Term rollover helper: `term-rollover/` checklist page and
+  `term_rollover` management command (dry-run by default):
+  copies subject registrations to the new term/session
+  idempotently (electives preserved), optional guardian-link
+  archiving for the old period, counts preview. Classes are
+  reused; no students are moved by rollover itself.
+- Additive backup sections `attendance_records`,
+  `subject_registrations`, `promotion_records` (natural keys;
+  older backups still restore).
+
+### Changed
+- Version 1.2.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.2.x.
+
 ## [1.1.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

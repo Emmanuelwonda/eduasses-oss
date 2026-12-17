@@ -44,6 +44,9 @@ AI comment feature defaults to a labelled mock provider — see the
 - [Teacher scope, bulk & verification](teacher-scope-bulk-verification.md)
   — opt-in teacher assignment scoping, bulk and template comment
   generation, report verification codes (v1.1.0).
+- [Register, registration, promotion & rollover](register-registration-promotion-rollover.md)
+  — daily attendance register, subject registration/electives,
+  promotion batch workflow, term rollover helper (v1.2.0).
 - [Guardian access](guardian-access.md) — signed, expiring,
   revocable guardian report links, staff dashboard, API keys, and
   the recorded-only notification outbox.

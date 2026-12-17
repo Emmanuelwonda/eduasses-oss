@@ -1,0 +1,138 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Promotion batch - EduAssess{% endblock %}
+{% block content %}
+<h1>Promotion batch</h1>
+<p>
+  Review the promotion engine's decision for every active student in a
+  class, then confirm the batch. Promoted students move to the target
+  class; not-promoted students stay. A <em>review</em> decision is
+  skipped unless you record an override decision with a reason, and
+  any override of the engine needs a reason. Students already applied
+  for this term/session are skipped, so re-applying is safe. Start
+  with the dry run: it writes nothing.
+</p>
+
+<form method="get">
+  <p>
+    <label for="id_school_class">Class</label>
+    <select id="id_school_class" name="school_class">
+      <option value="">Choose a class</option>
+      {% for school_class_option in classes %}
+      <option value="{{ school_class_option.pk }}"{% if school_class_option.pk == selected_class_id %} selected{% endif %}>{{ school_class_option }}</option>
+      {% endfor %}
+    </select>
+  </p>
+  <p>
+    <label for="id_term">Term</label>
+    <input id="id_term" name="term" type="text" maxlength="50" value="{{ term }}">
+  </p>
+  <p>
+    <label for="id_session">Session</label>
+    <input id="id_session" name="session" type="text" maxlength="20" value="{{ session }}">
+  </p>
+  <button type="submit">Preview decisions</button>
+</form>
+
+{% if report %}
+<h2>Report: {{ report.class_name }} &rarr; {{ report.target_class_name }}
+  &middot; {% if report.session %}{{ report.session }} &middot; {% endif %}{{ report.term }}
+  ({% if report.dry_run %}dry run{% else %}applied{% endif %})</h2>
+<p>
+  {% if report.dry_run %}Would apply: {{ report.counts.would_apply }}{% else %}Applied: {{ report.counts.applied }}{% endif %}
+  &middot; Promoted: {{ report.counts.promoted }}
+  &middot; Not promoted: {{ report.counts.not_promoted }}
+  &middot; Overridden: {{ report.counts.overridden }}
+  &middot; Skipped (review): {{ report.counts.skipped_review }}
+  &middot; Skipped (already applied): {{ report.counts.skipped_already_applied }}
+</p>
+<table>
+  <tr>
+    <th>Student</th><th>Engine decision</th><th>Final decision</th>
+    <th>Status</th><th>Override reason</th>
+  </tr>
+  {% for outcome in report.outcomes %}
+  <tr>
+    <td>{{ outcome.name }} ({{ outcome.student_id }})</td>
+    <td>{{ outcome.engine_decision }}</td>
+    <td>{{ outcome.final_decision }}</td>
+    <td>{{ outcome.status }}</td>
+    <td>{{ outcome.override_reason }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if school_class %}
+<h2>Decisions: {{ school_class }} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h2>
+{% if rows %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="school_class" value="{{ school_class.pk }}">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <p>
+    <label for="id_target_class">Target class for promoted students</label>
+    <select id="id_target_class" name="target_class" required>
+      <option value="">Choose the target class</option>
+      {% for target_option in target_classes %}
+      <option value="{{ target_option.pk }}"{% if target_option.pk|stringformat:"s" == selected_target_id %} selected{% endif %}>{{ target_option }}</option>
+      {% endfor %}
+    </select>
+  </p>
+  <table>
+    <tr>
+      <th>Student</th><th>Engine decision</th><th>Average</th>
+      <th>Failed subjects</th><th>Reasons</th><th>State</th>
+      <th>Override decision</th><th>Override reason</th>
+    </tr>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.name }} ({{ row.student_id }})</td>
+      <td>{{ row.engine_decision }}</td>
+      <td>{% if row.average is not None %}{{ row.average }}{% else %}&mdash;{% endif %}</td>
+      <td>{{ row.failed_subjects|join:", " }}</td>
+      <td>
+        <ul>
+          {% for reason in row.reasons %}<li>{{ reason }}</li>{% endfor %}
+        </ul>
+      </td>
+      <td>
+        {% if row.already_applied %}Already applied
+        {% elif row.finalized %}Finalized
+        {% else %}Not finalized{% endif %}
+      </td>
+      <td>
+        <label class="visually-hidden" for="id_override_decision_{{ row.student_pk }}">
+          Override decision for {{ row.name }}
+        </label>
+        <select id="id_override_decision_{{ row.student_pk }}"
+                name="override_decision_{{ row.student_pk }}"
+                {% if row.already_applied or row.finalized %}disabled{% endif %}>
+          <option value="">Use engine decision</option>
+          <option value="promoted">Promoted</option>
+          <option value="not_promoted">Not promoted</option>
+        </select>
+      </td>
+      <td>
+        <label class="visually-hidden" for="id_override_reason_{{ row.student_pk }}">
+          Override reason for {{ row.name }}
+        </label>
+        <input id="id_override_reason_{{ row.student_pk }}"
+               name="override_reason_{{ row.student_pk }}" type="text"
+               {% if row.already_applied or row.finalized %}disabled{% endif %}>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p>
+    Leave the override blank to use the engine decision. A review
+    decision left blank is skipped. Any override needs a reason.
+  </p>
+  <button type="submit" name="action" value="dry_run">Dry-run preview</button>
+  <button type="submit" name="action" value="apply">Apply promotion batch</button>
+</form>
+{% else %}
+<p>No active students in this class.</p>
+{% endif %}
+{% endif %}
+{% endblock %}

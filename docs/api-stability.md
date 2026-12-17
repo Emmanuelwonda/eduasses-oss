@@ -391,3 +391,29 @@ the following are **added** to the stable surface from 1.1.0:
   default `ai`) on comment generation; `bulk_generate_comments`
   management command; additive `teacher_assignments` backup section
   (older backups without it still restore).
+
+## Additions in 1.2.0 (additive)
+
+1.2.0 is a minor release: everything frozen above and the 1.1.0
+additions are unchanged, and the following are **added** to the
+stable surface from 1.2.0:
+
+- Django models `AttendanceRecord`, `StudentSubjectRegistration`
+  and `PromotionRecord` + migration `0010`; pages
+  `attendance-register/` (+ `attendance-register.csv`),
+  `subject-registration/`, `promotion-batch/` and
+  `term-rollover/`; API endpoint `api/subject-registrations/`
+  (GET staff/read-or-generate key, POST staff-session only);
+  management commands `promotion_batch` and `term_rollover`
+  (both dry-run by default, `--apply` to write).
+- Behaviour additions, all opt-in by data existing: report-card
+  attendance derives from daily register records only when no
+  explicit term summary exists (explicit summary wins); results,
+  broadsheet, analytics and reports count only registered
+  subjects only when registrations exist for that student/period
+  (otherwise pre-1.2 behaviour); import dry-runs gain an additive
+  `warnings` list for unregistered-subject scores (validity
+  unchanged).
+- Additive backup sections `attendance_records`,
+  `subject_registrations` and `promotion_records` (older backups
+  without them still restore).

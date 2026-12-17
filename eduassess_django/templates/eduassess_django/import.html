@@ -26,6 +26,17 @@
   {% endfor %}
 </ul>
 {% endif %}
+{% if dry_run_report.warnings %}
+<p><strong>Warnings:</strong> {{ dry_run_report.warnings|length }}
+   score(s) for subjects the student is not registered for in that
+   term/session. They would still import and be kept, but will not
+   count toward results while registrations exist:</p>
+<ul>
+  {% for warning in dry_run_report.warnings %}
+  <li>{{ warning.message }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
 {% endif %}
 <form method="post" enctype="multipart/form-data">
   {% csrf_token %}

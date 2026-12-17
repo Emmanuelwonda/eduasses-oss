@@ -9,14 +9,16 @@ Staff views are gated by ``views.staff_required`` (HTML) and
 403 JSON instead of a redirect; staff session or scoped API key).
 The only public routes are ``guardian/<token>/`` and its PDF: the
 signed token is the sole identifier and every failure is a generic
-404 (see ``views.guardian_report``). v1.1 adds ``bulk-generate/``,
+404 (see ``views.guardian_report``). v1.2 adds ``attendance-register/``, ``subject-registration/``,
+``promotion-batch/``, ``term-rollover/`` and
+``api/subject-registrations/``. v1.1 added ``bulk-generate/``,
 ``verify-report/`` and their API counterparts; with
 ``EDUASSESS_ENFORCE_TEACHER_SCOPE`` on, staff-session requests are
 limited to assigned classes (API-key requests are unaffected).
 """
 from django.urls import path
 
-from . import views
+from . import promotion_batch, registers, views
 
 app_name = "eduassess"
 
@@ -28,6 +30,11 @@ urlpatterns = [
     path("import/", views.csv_import, name="csv_import"),
     path("score-grid/", views.score_grid, name="score_grid"),
     path("bulk-generate/", views.bulk_generate, name="bulk_generate"),
+    path("attendance-register/", registers.attendance_register, name="attendance_register"),
+    path("attendance-register.csv", registers.attendance_csv, name="attendance_csv"),
+    path("subject-registration/", registers.subject_registration, name="subject_registration"),
+    path("promotion-batch/", promotion_batch.promotion_batch_page, name="promotion_batch"),
+    path("term-rollover/", promotion_batch.term_rollover_page, name="term_rollover"),
     path("verify-report/", views.verify_report, name="verify_report"),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
@@ -51,6 +58,11 @@ urlpatterns = [
         name="api_bulk_generate_comments",
     ),
     path("api/verify-report/", views.api_verify_report, name="api_verify_report"),
+    path(
+        "api/subject-registrations/",
+        registers.api_subject_registrations,
+        name="api_subject_registrations",
+    ),
     path(
         "api/students/<int:pk>/generate-comment/",
         views.api_generate_comment,

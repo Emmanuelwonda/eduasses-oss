@@ -214,3 +214,15 @@ msgstr ""
 
 msgid "The school can check this code against its records to confirm this report."
 msgstr ""
+
+msgid "Attendance register"
+msgstr ""
+
+msgid "Subject registration"
+msgstr ""
+
+msgid "Promotion batch"
+msgstr ""
+
+msgid "Term rollover"
+msgstr ""

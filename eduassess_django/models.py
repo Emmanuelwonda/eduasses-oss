@@ -925,3 +925,161 @@ class TeacherAssignment(models.Model):
     def __str__(self):
         scope = self.subject.name if self.subject_id else "whole class"
         return f"{self.user} -> {self.school_class} ({scope})"
+
+
+# ---------------------------------------------------------------------------
+# v1.2: daily attendance register, subject registration, promotion batch
+# ---------------------------------------------------------------------------
+
+class AttendanceRecord(models.Model):
+    """One student's attendance status on one school day (v1.2).
+
+    Distinct from :class:`Attendance`, which is the explicit term
+    summary a school records by hand. Precedence on report cards: an
+    explicit ``Attendance`` summary for the term/session wins; when
+    none exists, the summary is derived from these daily records
+    whose date falls in the term window the host supplies (see
+    ``registers.derived_attendance_summary``). ``term``/``session``
+    are stored on each record so derivation needs no date-range
+    guessing about the school's calendar.
+    """
+
+    class Status(models.TextChoices):
+        PRESENT = "present", "Present"
+        ABSENT = "absent", "Absent"
+        LATE = "late", "Late"
+        EXCUSED = "excused", "Excused"
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="daily_attendance"
+    )
+    date = models.DateField()
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PRESENT
+    )
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_attendance_marks",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-date", "student__full_name"]
+        unique_together = [("student", "date")]
+        indexes = [
+            models.Index(
+                fields=["student", "term", "session"],
+                name="edu_attrec_student_period_idx",
+            ),
+            models.Index(
+                fields=["date", "status"], name="edu_attrec_date_status_idx"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.student} {self.date}: {self.status}"
+
+
+class StudentSubjectRegistration(models.Model):
+    """A student's registration for one subject in one term/session.
+
+    When *any* registrations exist for a student in a term/session,
+    only registered subjects count toward that student's results,
+    broadsheet row, analytics and report card for the period; scores
+    in unregistered subjects are kept in the database and flagged as
+    import warnings, never silently dropped. When no registrations
+    exist for the student/period, behaviour is exactly as before
+    v1.2 (every scored subject counts).
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="subject_registrations"
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="student_registrations"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    is_elective = models.BooleanField(
+        default=False,
+        help_text="True when chosen per-student rather than class-wide.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["student__full_name", "session", "term", "subject__name"]
+        unique_together = [("student", "subject", "term", "session")]
+        indexes = [
+            models.Index(
+                fields=["student", "term", "session"],
+                name="edu_subreg_student_period_idx",
+            ),
+            models.Index(
+                fields=["term", "session", "subject"],
+                name="edu_subreg_period_subject_idx",
+            ),
+        ]
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return f"{self.student} registered for {self.subject} ({period})"
+
+
+class PromotionRecord(models.Model):
+    """Audit record of one applied promotion-batch move (v1.2).
+
+    Written once per student per term/session when the batch workflow
+    applies a finalized decision: who confirmed it, whether it
+    overrode the engine (and the mandatory reason), and the class
+    move that resulted. The unique constraint makes re-applying the
+    batch idempotent — a student already recorded is skipped, never
+    moved twice.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="promotion_records"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    decision = models.CharField(
+        max_length=20, choices=PromotionDecision.Decision.choices
+    )
+    engine_decision = models.CharField(
+        max_length=20, choices=PromotionDecision.Decision.choices
+    )
+    overridden = models.BooleanField(default=False)
+    override_reason = models.TextField(blank=True, default="")
+    from_class = models.ForeignKey(
+        SchoolClass, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="promotion_records_from",
+    )
+    to_class = models.ForeignKey(
+        SchoolClass, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="promotion_records_to",
+    )
+    applied_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_promotion_records",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "student__full_name"]
+        unique_together = [("student", "term", "session")]
+
+    def clean(self):
+        super().clean()
+        if self.overridden and not (self.override_reason or "").strip():
+            raise ValidationError(
+                {"override_reason": "An override needs a recorded reason."}
+            )
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return f"{self.student} promotion applied ({period}): {self.decision}"

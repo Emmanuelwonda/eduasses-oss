@@ -1,0 +1,62 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Attendance register - EduAssess{% endblock %}
+{% block content %}
+<h1>Attendance register</h1>
+<p>
+  Pick a class, date, term and session, then mark each student
+  present, absent, late or excused. Students you do not change are
+  saved as present. Saving the same date again updates the same
+  register. On report cards an explicit term attendance summary
+  wins; otherwise attendance is derived from these daily marks
+  (late counts as present, excused counts toward the total only).
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Date <input type="date" name="date" value="{{ date }}" required></label>
+  <label>Class
+    <select name="class_id" required>
+      <option value="">Choose a class</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class and school_class.pk == selected_class.pk %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show register</button>
+</form>
+
+{% if selected_class %}
+<h2>{{ selected_class }} &middot; {{ date }} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h2>
+<p>
+  <a href="{% url 'eduassess:attendance_csv' %}?class_id={{ selected_class.pk }}&amp;term={{ term|urlencode }}&amp;session={{ session|urlencode }}">Download attendance CSV for this class and period</a>
+</p>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="class_id" value="{{ selected_class.pk }}">
+  <input type="hidden" name="date" value="{{ date }}">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  <table>
+    <tr><th>Student</th><th>ID</th><th>Status</th></tr>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.name }}{% if not row.marked %} (not marked yet){% endif %}</td>
+      <td>{{ row.student_id }}</td>
+      <td>
+        <label class="visually-hidden" for="status-{{ row.student_pk }}">Attendance status for {{ row.name }}</label>
+        <select id="status-{{ row.student_pk }}" name="status_{{ row.student_pk }}">
+          {% for value, label in statuses %}
+          <option value="{{ value }}"{% if row.status == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="3">No active students in this class yet.</td></tr>
+    {% endfor %}
+  </table>
+  {% if rows %}<button type="submit">Save register</button>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.1.0 builds additively on the v1.0.0
+> **Honest status:** v1.2.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,29 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.2.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Daily attendance register** — whole-class grid
+  (present/absent/late/excused), CSV export, teacher-scope
+  respected. Report attendance: explicit term summary wins,
+  otherwise derived from daily records.
+- **Subject registration/electives** — class bulk-assign and
+  per-student electives; when registrations exist, only
+  registered subjects count toward results/broadsheet/analytics/
+  report, and unregistered-subject scores are kept and flagged
+  as import warnings. No registrations = previous behaviour.
+- **Promotion batch** — preview engine decisions with reasons,
+  confirm/override per student (reason mandatory), apply moves
+  promoted students and records an audit row per student;
+  idempotent, dry-run by default in the CLI.
+- **Term rollover** — copy subject registrations to the new
+  term/session, optional guardian-link archiving, counts
+  preview, dry-run by default.
+- Details: [docs/register-registration-promotion-rollover.md](docs/register-registration-promotion-rollover.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.1.0
 

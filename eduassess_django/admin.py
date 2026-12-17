@@ -7,10 +7,11 @@ audit log is read-only so its history cannot be rewritten casually.
 from django.contrib import admin
 
 from .models import (
-    ApiKey, Attendance, AuditLog, CommentApproval, DomainRating,
-    GuardianAccessLink, NotificationOutbox, PromotionDecision, Remark,
-    SchoolClass, SchoolSettings, Score, Student, Subject,
-    TeacherAssignment,
+    ApiKey, Attendance, AttendanceRecord, AuditLog, CommentApproval,
+    DomainRating, GuardianAccessLink, NotificationOutbox,
+    PromotionDecision, PromotionRecord, Remark, SchoolClass,
+    SchoolSettings, Score, Student, StudentSubjectRegistration,
+    Subject, TeacherAssignment,
 )
 
 
@@ -232,3 +233,52 @@ class TeacherAssignmentAdmin(admin.ModelAdmin):
     autocomplete_fields = ("user", "school_class", "subject")
     readonly_fields = ("created_at", "updated_at")
     ordering = ("user__username", "school_class__name", "subject__name")
+
+
+
+@admin.register(AttendanceRecord)
+class AttendanceRecordAdmin(admin.ModelAdmin):
+    # Daily register rows (v1.2). An explicit Attendance term summary
+    # still wins over the register-derived summary on report cards.
+    list_display = ("student", "date", "status", "session", "term", "marked_by")
+    list_filter = ("status", "session", "term", "date")
+    search_fields = ("student__student_id", "student__full_name")
+    autocomplete_fields = ("student", "marked_by")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("-date", "student__full_name")
+
+
+@admin.register(StudentSubjectRegistration)
+class StudentSubjectRegistrationAdmin(admin.ModelAdmin):
+    # When registrations exist for a student/period, only registered
+    # subjects count toward results; none = pre-v1.2 behaviour.
+    list_display = ("student", "subject", "session", "term", "is_elective")
+    list_filter = ("session", "term", "subject", "is_elective")
+    search_fields = ("student__student_id", "student__full_name", "subject__name")
+    autocomplete_fields = ("student", "subject")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("student__full_name", "session", "term", "subject__name")
+
+
+@admin.register(PromotionRecord)
+class PromotionRecordAdmin(admin.ModelAdmin):
+    # Append-only audit of applied promotion-batch moves (v1.2);
+    # read-only so batch history cannot be rewritten casually.
+    list_display = (
+        "student", "session", "term", "decision", "engine_decision",
+        "overridden", "from_class", "to_class", "applied_by", "created_at",
+    )
+    list_filter = ("decision", "overridden", "session", "term")
+    search_fields = ("student__student_id", "student__full_name", "override_reason")
+    readonly_fields = (
+        "student", "term", "session", "decision", "engine_decision",
+        "overridden", "override_reason", "from_class", "to_class",
+        "applied_by", "created_at",
+    )
+    ordering = ("-created_at", "student__full_name")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

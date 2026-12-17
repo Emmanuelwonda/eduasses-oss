@@ -407,7 +407,8 @@ def csv_import(request):
                                 request, "eduassess_django/import.html",
                                 {"form": form},
                             )
-                        report = services.dry_run_xlsx(raw)
+                        report = services.dry_run_xlsx(
+                            raw, term=term, session=session)
                         return render(
                             request,
                             "eduassess_django/import.html",
@@ -435,7 +436,8 @@ def csv_import(request):
                                 request, "eduassess_django/import.html",
                                 {"form": form},
                             )
-                        report = services.dry_run_csv(text)
+                        report = services.dry_run_csv(
+                            text, term=term, session=session)
                         return render(
                             request,
                             "eduassess_django/import.html",

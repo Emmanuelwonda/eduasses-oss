@@ -1,0 +1,100 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Term rollover - EduAssess{% endblock %}
+{% block content %}
+<h1>Term rollover</h1>
+<p>
+  Prepare the next term/session. Subject registrations are copied
+  from the old period to the new one (electives kept, re-running
+  copies nothing twice). Existing classes are reused as they stand:
+  rollover creates no duplicate classes and moves no students --
+  students keep their class unless a promotion batch moved them.
+  Guardian links for the old period are only revoked if you tick
+  that box. Start with the dry run: it writes nothing.
+</p>
+<p>
+  School now: {{ class_count }} class(es),
+  {{ active_student_count }} active student(s).
+</p>
+
+<h2>Checklist</h2>
+<ul>
+  <li>Promotion batches applied first, if classes are changing.</li>
+  <li>Destination term/session labels checked (they are stored as typed).</li>
+  <li>Subject registrations copied to the new period.</li>
+  <li>Old guardian links archived only if ticked below.</li>
+</ul>
+
+<form method="post">
+  {% csrf_token %}
+  <p>
+    <label for="id_from_term">From term</label>
+    <input id="id_from_term" name="from_term" type="text" maxlength="50"
+           value="{{ from_term }}" required>
+  </p>
+  <p>
+    <label for="id_from_session">From session</label>
+    <input id="id_from_session" name="from_session" type="text"
+           maxlength="20" value="{{ from_session }}">
+  </p>
+  <p>
+    <label for="id_to_term">To term</label>
+    <input id="id_to_term" name="to_term" type="text" maxlength="50"
+           value="{{ to_term }}" required>
+  </p>
+  <p>
+    <label for="id_to_session">To session</label>
+    <input id="id_to_session" name="to_session" type="text"
+           maxlength="20" value="{{ to_session }}">
+  </p>
+  <p>
+    <input id="id_copy_registrations" name="copy_registrations"
+           type="checkbox" value="1"
+           {% if copy_registrations %}checked{% endif %}>
+    <label for="id_copy_registrations">
+      Copy subject registrations to the new period
+    </label>
+  </p>
+  <p>
+    <input id="id_archive_guardian_links" name="archive_guardian_links"
+           type="checkbox" value="1"
+           {% if archive_guardian_links %}checked{% endif %}>
+    <label for="id_archive_guardian_links">
+      Archive (revoke) guardian links for the old period
+    </label>
+  </p>
+  <button type="submit" name="action" value="dry_run">Dry-run preview</button>
+  <button type="submit" name="action" value="apply">Apply rollover</button>
+</form>
+
+{% if report %}
+<h2>Report: {% if report.from_session %}{{ report.from_session }} {% endif %}{{ report.from_term }}
+  &rarr; {% if report.to_session %}{{ report.to_session }} {% endif %}{{ report.to_term }}
+  ({% if report.dry_run %}dry run{% else %}applied{% endif %})</h2>
+<p>{{ report.note }}</p>
+<table>
+  <tr><th>Item</th><th>Count</th></tr>
+  <tr><td>Classes (reused)</td><td>{{ report.counts.classes }}</td></tr>
+  <tr><td>Active students</td><td>{{ report.counts.active_students }}</td></tr>
+  <tr>
+    <td>Registrations in the old period</td>
+    <td>{{ report.counts.registrations_from }}</td>
+  </tr>
+  <tr>
+    <td>{% if report.dry_run %}Registrations that would be copied{% else %}Registrations copied{% endif %}</td>
+    <td>{% if report.dry_run %}{{ report.counts.registrations_to_copy }}{% else %}{{ report.counts.registrations_created }}{% endif %}</td>
+  </tr>
+  <tr>
+    <td>Registrations already present in the new period</td>
+    <td>{{ report.counts.registrations_already_present }}</td>
+  </tr>
+  <tr>
+    <td>Active guardian links in the old period</td>
+    <td>{{ report.counts.guardian_links_from_active }}</td>
+  </tr>
+  <tr>
+    <td>{% if report.dry_run %}Guardian links that would be revoked{% else %}Guardian links revoked{% endif %}</td>
+    <td>{% if report.dry_run %}{{ report.counts.guardian_links_to_revoke }}{% else %}{{ report.counts.guardian_links_revoked }}{% endif %}</td>
+  </tr>
+</table>
+{% endif %}
+{% endblock %}
