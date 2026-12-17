@@ -4,8 +4,12 @@ Include from a host project, e.g.::
 
     path("eduassess/", include("eduassess_django.urls"))
 
-All views are staff-only; see ``views.staff_required`` (HTML) and
-``views.api_staff_required`` (JSON API, 403 JSON instead of a redirect).
+Staff views are gated by ``views.staff_required`` (HTML) and
+``views.api_staff_required`` / ``views.api_auth_required`` (JSON API,
+403 JSON instead of a redirect; staff session or scoped API key).
+The only public routes are ``guardian/<token>/`` and its PDF: the
+signed token is the sole identifier and every failure is a generic
+404 (see ``views.guardian_report``).
 """
 from django.urls import path
 
@@ -15,6 +19,9 @@ app_name = "eduassess"
 
 urlpatterns = [
     path("", views.results_list, name="results"),
+    path("dashboard/", views.dashboard, name="dashboard"),
+    path("api-keys/", views.api_keys, name="api_keys"),
+    path("outbox/", views.outbox, name="outbox"),
     path("import/", views.csv_import, name="csv_import"),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("analytics/", views.analytics_page, name="analytics"),
@@ -30,7 +37,32 @@ urlpatterns = [
         name="api_generate_comment",
     ),
     path("api/transcript/<int:pk>/", views.api_transcript, name="api_transcript"),
+    path(
+        "api/students/<int:pk>/guardian-links/",
+        views.api_issue_guardian_link,
+        name="api_issue_guardian_link",
+    ),
+    path(
+        "api/guardian-links/<int:link_id>/revoke/",
+        views.api_revoke_guardian_link,
+        name="api_revoke_guardian_link",
+    ),
+    path(
+        "guardian/<str:token>/",
+        views.guardian_report,
+        name="guardian_report",
+    ),
+    path(
+        "guardian/<str:token>/report.pdf",
+        views.guardian_report_pdf,
+        name="guardian_report_pdf",
+    ),
     path("students/<int:pk>/", views.student_detail, name="student_detail"),
+    path(
+        "students/<int:pk>/guardian-links/",
+        views.guardian_links,
+        name="guardian_links",
+    ),
     path(
         "students/<int:pk>/report-data/",
         views.report_data,

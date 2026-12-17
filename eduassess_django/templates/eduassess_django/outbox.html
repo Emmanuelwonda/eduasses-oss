@@ -1,0 +1,53 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Notification outbox - EduAssess{% endblock %}
+{% block content %}
+<h1>Notification outbox</h1>
+<p>
+  <strong>Not configured:</strong> EduAssess queues "report is ready"
+  notifications here, but ships no email, SMS or WhatsApp sender.
+  Nothing below has been delivered. Messages stay pending until the
+  school connects its own sending service and drains this outbox.
+</p>
+{% if unavailable %}
+<p><strong>The outbox is not available in this installation</strong>
+(the access models/services are missing).</p>
+{% endif %}
+
+<h2>Queue a notification</h2>
+<p>
+  Queueing records the message for the student below. It does not send
+  anything, and the message contains no scores or grades.
+</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Queue notification</button>
+</form>
+
+<h2>Open notifications (pending / not configured)</h2>
+<table>
+  <caption>Queued notifications waiting for a sending service</caption>
+  <tr>
+    <th>Queued</th><th>Student</th><th>Channel</th><th>Recipient</th>
+    <th>Term</th><th>Session</th><th>Status</th><th>Message</th>
+  </tr>
+  {% for note in notifications %}
+    <tr>
+      <td>{{ note.created_at }}</td>
+      <td>{{ note.student }}</td>
+      <td>{{ note.channel }}</td>
+      <td>{{ note.recipient }}</td>
+      <td>{{ note.term }}</td>
+      <td>{{ note.session|default:"-" }}</td>
+      <td>{{ note.status }}</td>
+      <td>
+        {% if note.subject %}<strong>{{ note.subject }}</strong><br>{% endif %}
+        {{ note.body }}
+        {% if note.detail %}<br><em>{{ note.detail }}</em>{% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">No pending notifications.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

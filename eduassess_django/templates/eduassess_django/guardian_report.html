@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Report card - {{ student.full_name }} - {{ school_name }}</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; line-height: 1.45; }
+    table { border-collapse: collapse; margin: 1rem 0; }
+    td, th { border: 1px solid #999; padding: .4rem .8rem; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>{{ school_name }}</h1>
+  <p>
+    <strong>{{ student.full_name }}</strong> ({{ student.student_id }})
+    {% if student.school_class %}&middot; {{ student.school_class }}{% endif %}
+    &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}
+    &middot; Average: {{ result.average }}
+    {% if result.position %}&middot; Position: {{ result.position }}{% endif %}
+  </p>
+  <p><a href="{{ pdf_url }}">Download this report as PDF</a></p>
+
+  <h2>Subjects</h2>
+  <table>
+    <caption>Subject totals and grades for {{ term }}</caption>
+    <tr><th>Subject</th><th>Total</th><th>Grade</th></tr>
+    {% for subject in result.subjects %}
+      <tr><td>{{ subject.subject }}</td><td>{{ subject.total }}</td>
+          <td>{{ subject.grade }}</td></tr>
+    {% empty %}
+      <tr><td colspan="3">No subject scores recorded for this term.</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Teacher's comment</h2>
+  <p>{{ approved_text }}</p>
+
+  {% if extras.attendance %}
+  <h2>Attendance</h2>
+  <p>Present: {{ extras.attendance.days_present }} &middot;
+     Absent: {{ extras.attendance.days_absent }} &middot;
+     Total school days: {{ extras.attendance.total_days }}</p>
+  {% endif %}
+
+  {% if extras.domain_ratings %}
+  <h2>Affective &amp; psychomotor domains</h2>
+  <table>
+    <caption>Domain ratings (1 to 5, 5 is highest)</caption>
+    <tr><th>Domain</th><th>Trait</th><th>Rating</th></tr>
+    {% for rating in extras.domain_ratings %}
+      <tr><td>{{ rating.domain }}</td><td>{{ rating.trait }}</td>
+          <td>{{ rating.rating }} / 5</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  {% if extras.remarks %}
+  <h2>Remarks</h2>
+  {% for remark in extras.remarks %}
+  <p><strong>{{ remark.label }}:</strong> {{ remark.text }}
+     &mdash; {{ remark.author }}</p>
+  {% endfor %}
+  {% endif %}
+
+  {% if extras.promotion %}
+  <h2>Promotion</h2>
+  <p>{{ extras.promotion.label }}</p>
+  {% endif %}
+
+  {% if expires_at %}
+  <p>This private link expires on {{ expires_at }}. Please keep it to
+  yourself; anyone holding it can view this report until then.</p>
+  {% endif %}
+</body>
+</html>

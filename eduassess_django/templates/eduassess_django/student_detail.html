@@ -16,6 +16,8 @@
   &middot;
   <a href="{% url 'eduassess:transcript' student.pk %}">Transcript</a>
   &middot;
+  <a href="{% url 'eduassess:guardian_links' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Guardian links</a>
+  &middot;
   <a href="{% url 'eduassess:results' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Back to results</a>
 </p>
 

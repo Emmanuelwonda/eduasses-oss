@@ -1,0 +1,69 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}API keys - EduAssess{% endblock %}
+{% block content %}
+<h1>API keys</h1>
+<p>
+  API keys let other software call the EduAssess JSON API without a staff
+  login: send the key as <code>Authorization: Bearer &lt;key&gt;</code> or
+  <code>X-Api-Key: &lt;key&gt;</code>. A <strong>read</strong> key can read
+  results, broadsheets, analytics, transcripts, promotions and AI usage.
+  A <strong>generate</strong> key can also request AI comment suggestions,
+  which still stay pending until a teacher approves them. Keys cannot
+  create guardian links or other API keys. Treat a key like a password:
+  it is shown once when created, only its hash is stored, and a leaked
+  key must be revoked and replaced.
+</p>
+{% if unavailable %}
+<p><strong>API keys are not available in this installation</strong>
+(the access models/services are missing).</p>
+{% endif %}
+
+{% if raw_key %}
+<h2>New API key &mdash; copy it now</h2>
+<p>This key is shown only once and cannot be retrieved later.</p>
+<p><label>API key
+  <input type="text" readonly value="{{ raw_key }}" size="80"
+         onclick="this.select()">
+</label></p>
+{% endif %}
+
+<h2>Create an API key</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="create">
+  {{ form.as_p }}
+  <button type="submit">Create key</button>
+</form>
+
+<h2>Existing keys</h2>
+<table>
+  <caption>API keys; raw keys are never shown again</caption>
+  <tr>
+    <th>Name</th><th>Prefix</th><th>Scope</th><th>Status</th>
+    <th>Created by</th><th>Created</th><th>Last used</th><th></th>
+  </tr>
+  {% for key in keys %}
+    <tr>
+      <td>{{ key.name }}</td>
+      <td><code>{{ key.prefix }}</code></td>
+      <td>{{ key.scope }}</td>
+      <td>{% if key.revoked_at %}Revoked{% elif key.is_active %}Active{% else %}Inactive{% endif %}</td>
+      <td>{{ key.created_by|default:"-" }}</td>
+      <td>{{ key.created_at }}</td>
+      <td>{{ key.last_used_at|default:"Never" }}</td>
+      <td>
+        {% if key.is_active %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="revoke">
+          <input type="hidden" name="key_id" value="{{ key.pk }}">
+          <button type="submit">Revoke</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">No API keys created yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

@@ -1121,3 +1121,471 @@ def transcript_for_student(db_student, config: Optional[GradingConfig] = None):
     if not results:
         results = [result_for_student(db_student, DEFAULT_TERM, config)]
     return build_transcript(results)
+
+
+# ---------------------------------------------------------------------------
+# v0.6: guardian access links, API keys, notification outbox, dashboard
+# ---------------------------------------------------------------------------
+#
+# Secret-handling rules for everything below:
+# * Raw guardian tokens and API keys exist only in the return value of
+#   the issuing function (shown once to staff). The database stores
+#   only their SHA-256 hash (core ``eduassess.access.hash_token``),
+#   and audit-log details never contain a raw secret or a full hash.
+# * Guardian tokens are additionally wrapped with Django signing
+#   (salt ``eduassess-guardian``) for tamper evidence: a modified
+#   token fails unsigning before any database lookup, and every
+#   failure mode resolves to ``None`` with no distinction leaked.
+# * Notifications are only ever queued. EduAssess sends nothing; a
+#   channel counts as configured only when the school sets
+#   ``EDUASSESS_NOTIFICATION_<CHANNEL>_CONFIGURED`` and wires its own
+#   sender to drain the outbox.
+
+GUARDIAN_TOKEN_PREFIX = "gdl_"
+API_KEY_PREFIX = "eak_"
+GUARDIAN_SIGNING_SALT = "eduassess-guardian"
+API_KEY_SCOPES = ("read", "generate")
+NOTIFICATION_CHANNELS = ("email", "sms", "whatsapp")
+NOTIFICATION_OPEN_STATUSES = ("pending", "not_configured")
+
+
+def _aware(value):
+    """Return ``value`` as an aware datetime (naive is read as UTC).
+
+    Django returns naive datetimes when ``USE_TZ`` is off; the core
+    token helpers require aware values and refuse to guess, so the
+    bridge states the assumption explicitly here.
+    """
+    from datetime import timezone as dt_timezone
+
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=dt_timezone.utc)
+    return value
+
+
+def _generate_token(prefix: str) -> str:
+    """Raw token with ``prefix``, via the core generator."""
+    from eduassess.access import generate_token
+
+    return generate_token(prefix)
+
+
+def _hash_token(raw: str) -> str:
+    """SHA-256 hex digest of a raw token/key, via the core."""
+    from eduassess.access import hash_token
+
+    return hash_token(raw)
+
+
+def _token_expiry(days: int, now):
+    """Aware expiry datetime ``days`` (1..365) after ``now``, via core."""
+    from eduassess.access import token_expiry
+
+    return token_expiry(_aware(now), days)
+
+
+def _is_token_valid(row, now) -> bool:
+    """Expiry/revocation check for a guardian link row, via the core."""
+    from eduassess.access import is_token_valid
+
+    return is_token_valid(
+        _aware(row.expires_at), _aware(row.revoked_at), _aware(now)
+    )
+
+
+def _guardian_signer():
+    from django.core import signing
+
+    return signing.Signer(salt=GUARDIAN_SIGNING_SALT)
+
+
+def issue_guardian_link(student, term=None, session="", days=30,
+                        actor=None, label=""):
+    """Issue a guardian link for one student's term report.
+
+    Returns ``(row, signed_token)``. The signed token is shown once;
+    only the hash of the raw token inside it is stored, so it cannot
+    be recovered later -- revoke and re-issue instead.
+    """
+    from django.utils import timezone
+
+    from .models import GuardianAccessLink
+
+    if student is None or not getattr(student, "pk", None):
+        raise ValueError("a saved student is required to issue a guardian link")
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365:
+        raise ValueError("guardian link validity must be 1..365 days")
+    term = normalise_term(term)
+    session = normalise_session(session)
+    label = (label or "").strip()[:100]
+    raw_token = _generate_token(GUARDIAN_TOKEN_PREFIX)
+    row = GuardianAccessLink.objects.create(
+        student=student,
+        term=term,
+        session=session,
+        label=label,
+        token_hash=_hash_token(raw_token),
+        expires_at=_token_expiry(days, timezone.now()),
+        created_by=actor if getattr(actor, "pk", None) else None,
+    )
+    _write_audit(
+        "guardian_link_issued",
+        actor=actor,
+        student=student,
+        detail=(
+            f"Guardian link #{row.pk} issued for {session} {term}, "
+            f"expires {row.expires_at.isoformat()}."
+            + (f" Label: {label}." if label else "")
+        ),
+    )
+    return row, _guardian_signer().sign(raw_token)
+
+
+def resolve_guardian_link(signed_token, record_access=True):
+    """Resolve a signed guardian token to its row, or ``None``.
+
+    Bad signature, unknown token, expiry and revocation all return
+    ``None`` indistinguishably. On success (and ``record_access``)
+    the access is counted and audited as ``guardian_link_accessed``.
+    """
+    from django.core import signing
+    from django.db.models import F
+    from django.utils import timezone
+
+    from .models import GuardianAccessLink
+
+    if not signed_token or not isinstance(signed_token, str):
+        return None
+    try:
+        raw_token = _guardian_signer().unsign(signed_token.strip())
+    except (signing.BadSignature, ValueError):
+        return None
+    row = (
+        GuardianAccessLink.objects.select_related("student")
+        .filter(token_hash=_hash_token(raw_token))
+        .first()
+    )
+    if row is None:
+        return None
+    now = timezone.now()
+    if not _is_token_valid(row, now):
+        return None
+    if record_access:
+        GuardianAccessLink.objects.filter(pk=row.pk).update(
+            access_count=F("access_count") + 1, last_accessed_at=now
+        )
+        row.access_count = (row.access_count or 0) + 1
+        row.last_accessed_at = now
+        _write_audit(
+            "guardian_link_accessed",
+            student=row.student,
+            detail=(
+                f"Guardian link #{row.pk} accessed for "
+                f"{row.session} {row.term} (access #{row.access_count})."
+            ),
+        )
+    return row
+
+
+def revoke_guardian_link(row, actor=None):
+    """Revoke a guardian link. Idempotent; returns the row."""
+    from django.utils import timezone
+
+    if row.revoked_at is not None:
+        return row
+    row.revoked_at = timezone.now()
+    row.save(update_fields=["revoked_at"])
+    _write_audit(
+        "guardian_link_revoked",
+        actor=actor,
+        student=row.student,
+        detail=f"Guardian link #{row.pk} revoked for {row.session} {row.term}.",
+    )
+    return row
+
+
+def create_api_key(name, scope="read", actor=None):
+    """Create an API key. Returns ``(row, raw_key)``; raw shown once.
+
+    Only the hash and a short identifying prefix are stored; the raw
+    key is never logged.
+    """
+    from .models import ApiKey
+
+    name = (name or "").strip()[:100]
+    if not name:
+        raise ValueError("an API key name is required")
+    scope = (scope or "").strip().lower()
+    if scope not in API_KEY_SCOPES:
+        raise ValueError(
+            f"unknown API key scope: {scope!r} (expected one of {API_KEY_SCOPES})"
+        )
+    raw_key = _generate_token(API_KEY_PREFIX)
+    row = ApiKey.objects.create(
+        name=name,
+        prefix=raw_key[:12],
+        key_hash=_hash_token(raw_key),
+        scope=scope,
+        created_by=actor if getattr(actor, "pk", None) else None,
+    )
+    _write_audit(
+        "api_key_created",
+        actor=actor,
+        detail=(
+            f"API key '{name}' ({row.prefix}...) created "
+            f"with scope '{scope}'."
+        ),
+    )
+    return row, raw_key
+
+
+def authenticate_api_key(raw):
+    """Resolve a raw API key to its active row, or ``None``.
+
+    Unknown and revoked keys both return ``None``. Successful use
+    stamps ``last_used_at`` (no audit row: too noisy per request).
+    """
+    from django.utils import timezone
+
+    from .models import ApiKey
+
+    if not raw or not isinstance(raw, str):
+        return None
+    row = ApiKey.objects.filter(key_hash=_hash_token(raw.strip())).first()
+    if row is None or not row.is_active:
+        return None
+    row.last_used_at = timezone.now()
+    row.save(update_fields=["last_used_at"])
+    return row
+
+
+def revoke_api_key(row, actor=None):
+    """Revoke an API key. Idempotent; returns the row."""
+    from django.utils import timezone
+
+    if row.revoked_at is not None:
+        return row
+    row.revoked_at = timezone.now()
+    row.save(update_fields=["revoked_at"])
+    _write_audit(
+        "api_key_revoked",
+        actor=actor,
+        detail=f"API key '{row.name}' ({row.prefix}...) revoked.",
+    )
+    return row
+
+
+def api_key_allows(row, scope) -> bool:
+    """True if ``row`` may act at ``scope``; generate implies read.
+
+    Pure helper: ``row`` may be an ``ApiKey`` row, a mapping, or
+    ``None``. Revoked keys and unknown scopes allow nothing.
+    """
+    if row is None:
+        return False
+    wanted = (scope or "").strip().lower()
+    if wanted not in API_KEY_SCOPES:
+        return False
+    if _row_value(row, "revoked_at", None) is not None:
+        return False
+    granted = str(_row_value(row, "scope", "") or "").strip().lower()
+    if granted == "generate":
+        return True
+    return granted == "read" and wanted == "read"
+
+
+def notification_channel_configured(channel) -> bool:
+    """True only if the school marked ``channel`` configured.
+
+    Setting: ``EDUASSESS_NOTIFICATION_<CHANNEL>_CONFIGURED`` (default
+    ``False``). Marking a channel configured is the school's promise
+    that its own sender drains the outbox; EduAssess still sends
+    nothing itself. Unknown channels raise ``ValueError``.
+    """
+    channel = (channel or "").strip().lower()
+    if channel not in NOTIFICATION_CHANNELS:
+        raise ValueError(
+            f"unknown notification channel: {channel!r} "
+            f"(expected one of {NOTIFICATION_CHANNELS})"
+        )
+    setting_name = f"EDUASSESS_NOTIFICATION_{channel.upper()}_CONFIGURED"
+    try:
+        return bool(_setting(setting_name, False))
+    except Exception:
+        return False
+
+
+def _render_notification(channel, student_name, term, session,
+                         school_name, report_url) -> tuple:
+    """``(subject, body)`` for a report notification, via the core.
+
+    The core template requires a session label; a blank session (the
+    pre-v0.3 unspecified period) is rendered as "current session"
+    rather than inventing a session name.
+    """
+    from eduassess.access import render_notification_template
+
+    subject, body = render_notification_template(
+        channel=channel,
+        student_name=student_name,
+        term=term,
+        session=session or "current session",
+        school_name=school_name,
+        report_url=report_url,
+    )
+    return subject.strip()[:200], body.strip()
+
+
+def queue_report_notification(student, term=None, session="",
+                              channel="email", recipient="",
+                              actor=None, report_url=""):
+    """Queue a report notification in the outbox. Never sends.
+
+    Status is ``pending`` only when the channel is marked configured
+    and a recipient was supplied; otherwise ``not_configured`` with
+    ``detail`` honestly saying why nothing will be delivered until
+    the school configures a sender. Returns the outbox row.
+    """
+    from .models import NotificationOutbox
+
+    if student is None or not getattr(student, "pk", None):
+        raise ValueError("a saved student is required to queue a notification")
+    channel = (channel or "").strip().lower()
+    if channel not in NOTIFICATION_CHANNELS:
+        raise ValueError(
+            f"unknown notification channel: {channel!r} "
+            f"(expected one of {NOTIFICATION_CHANNELS})"
+        )
+    term = normalise_term(term)
+    session = normalise_session(session)
+    recipient = (recipient or "").strip()[:254]
+    try:
+        school_name = _setting("EDUASSESS_SCHOOL_NAME", "School") or "School"
+    except Exception:
+        school_name = "School"
+    subject, body = _render_notification(
+        channel=channel,
+        student_name=student.full_name,
+        term=term,
+        session=session,
+        school_name=str(school_name),
+        report_url=(report_url or "").strip(),
+    )
+    configured = notification_channel_configured(channel)
+    if configured and recipient:
+        status = NotificationOutbox.Status.PENDING
+        detail = (
+            f"Queued for the school's {channel} sender; "
+            "EduAssess does not send notifications itself."
+        )
+    elif configured:
+        status = NotificationOutbox.Status.NOT_CONFIGURED
+        detail = (
+            f"{channel} is marked configured but no recipient was "
+            "supplied; nothing was sent."
+        )
+    else:
+        status = NotificationOutbox.Status.NOT_CONFIGURED
+        detail = (
+            f"{channel} notifications are not configured (set "
+            f"EDUASSESS_NOTIFICATION_{channel.upper()}_CONFIGURED and "
+            "wire a sender to drain the outbox); queued only, "
+            "nothing was sent."
+            + ("" if recipient else " No recipient was supplied.")
+        )
+    row = NotificationOutbox.objects.create(
+        student=student,
+        channel=channel,
+        recipient=recipient,
+        subject=subject,
+        body=body,
+        status=status,
+        term=term,
+        session=session,
+        detail=detail,
+        created_by=actor if getattr(actor, "pk", None) else None,
+    )
+    _write_audit(
+        "notification_queued",
+        actor=actor,
+        student=student,
+        detail=(
+            f"Queued {channel} report notification #{row.pk} for "
+            f"{session} {term}; status {status}. Nothing sent by EduAssess."
+        ),
+    )
+    return row
+
+
+def pending_notifications(limit=100):
+    """Open outbox rows (pending/not_configured), oldest first."""
+    from .models import NotificationOutbox
+
+    rows = (
+        NotificationOutbox.objects.filter(
+            status__in=NOTIFICATION_OPEN_STATUSES
+        )
+        .select_related("student")
+        .order_by("created_at", "id")
+    )
+    if limit is None:
+        return rows
+    limit = int(limit)
+    if limit <= 0:
+        raise ValueError("limit must be a positive integer")
+    return rows[:limit]
+
+
+def _grade_distribution(results) -> dict:
+    """Grade -> count across every subject result. Pure helper."""
+    counts = {}
+    for result in results:
+        for subject in getattr(result, "subjects", ()) or ():
+            grade = _row_value(subject, "grade", None)
+            if grade:
+                counts[str(grade)] = counts.get(str(grade), 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def dashboard_data(term=None, session="") -> dict:
+    """Staff dashboard aggregates for one term/session.
+
+    Counts and analytics are computed from real rows/core results;
+    ``ai_usage`` is :func:`ai_usage_summary` (provider-reported
+    figures only, ``None`` when unknown).
+    """
+    from .models import AuditLog, CommentApproval, SchoolClass, Student
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    results = ranked_results(term, session=session)
+    recent_audit = [
+        {
+            "action": entry.action,
+            "actor_label": (
+                entry.actor_label
+                or (str(entry.actor) if entry.actor_id else "system")
+            ),
+            "detail": entry.detail,
+            "created_at": entry.created_at.isoformat(),
+        }
+        for entry in AuditLog.objects.select_related("actor")
+        .order_by("-created_at", "-id")[:10]
+    ]
+    return {
+        "term": term,
+        "session": session,
+        "class_count": SchoolClass.objects.count(),
+        "student_count": Student.objects.filter(is_active=True).count(),
+        "pending_approvals": CommentApproval.objects.filter(
+            term=term, session=session, status=STATUS_PENDING
+        ).count(),
+        "approved_comments": CommentApproval.objects.filter(
+            term=term, session=session, status__in=PRINTABLE_STATUSES
+        ).count(),
+        "ai_usage": ai_usage_summary(),
+        "recent_audit": recent_audit,
+        "subject_analytics": get_subject_analytics(results),
+        "grade_distribution": _grade_distribution(results),
+        "summary": summarise(results),
+    }

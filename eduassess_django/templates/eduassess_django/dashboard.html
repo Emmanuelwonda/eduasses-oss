@@ -1,0 +1,101 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Dashboard - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Dashboard &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <button type="submit">Show</button>
+</form>
+
+<h2>Overview</h2>
+<table>
+  <caption>School overview for {% if session %}{{ session }}, {% endif %}{{ term }}</caption>
+  <tr><th scope="row">Classes</th><td>{{ class_count|default_if_none:"-" }}</td></tr>
+  <tr><th scope="row">Students</th><td>{{ student_count|default_if_none:"-" }}</td></tr>
+  <tr><th scope="row">Comment suggestions awaiting approval</th>
+      <td>{{ pending_approvals|default_if_none:"-" }}</td></tr>
+  <tr><th scope="row">Approved comments</th>
+      <td>{{ approved_comments|default_if_none:"-" }}</td></tr>
+  {% if summary %}
+  <tr><th scope="row">Students with results</th><td>{{ summary.students }}</td></tr>
+  <tr><th scope="row">Overall average</th><td>{{ summary.class_average }}</td></tr>
+  <tr><th scope="row">Highest average</th><td>{{ summary.highest_average }}</td></tr>
+  <tr><th scope="row">Lowest average</th><td>{{ summary.lowest_average }}</td></tr>
+  {% endif %}
+</table>
+{% if pending_approvals %}
+<p>{{ pending_approvals }} comment suggestion(s) are pending. They will not
+print or reach guardians until a teacher approves them.</p>
+{% endif %}
+
+<h2>AI usage{% if ai_usage.month %} &middot; {{ ai_usage.month }}{% endif %}</h2>
+<table>
+  <caption>AI comment generation usage this month</caption>
+  <tr><th scope="row">Calls</th><td>{{ ai_usage.calls|default_if_none:"-" }}</td></tr>
+  <tr><th scope="row">Monthly cap</th>
+      <td>{% if ai_usage.monthly_cap is not None %}{{ ai_usage.monthly_cap }}{% else %}No cap set{% endif %}</td></tr>
+  <tr><th scope="row">Remaining</th>
+      <td>{% if ai_usage.remaining is not None %}{{ ai_usage.remaining }}{% else %}-{% endif %}</td></tr>
+  <tr><th scope="row">Total tokens (provider-reported)</th>
+      <td>{% if ai_usage.total_tokens is not None %}{{ ai_usage.total_tokens }}{% else %}Unknown (provider reported none){% endif %}</td></tr>
+  <tr><th scope="row">Reported cost (USD)</th>
+      <td>{% if ai_usage.cost_usd is not None %}{{ ai_usage.cost_usd }}{% else %}Unknown (provider reported none){% endif %}</td></tr>
+</table>
+
+<h2>Subject pass rates</h2>
+{% if pass_rate_chart %}
+{{ pass_rate_chart|safe }}
+{% endif %}
+<table>
+  <caption>Per-subject results: the same figures as the chart above</caption>
+  <tr>
+    <th>Subject</th><th>Students</th><th>Mean</th><th>Median</th>
+    <th>Lowest</th><th>Highest</th><th>Pass rate (%)</th>
+  </tr>
+  {% for row in subject_rows %}
+    <tr>
+      <td>{{ row.subject }}</td>
+      <td>{{ row.count|default_if_none:"-" }}</td>
+      <td>{{ row.mean|default_if_none:"-" }}</td>
+      <td>{{ row.median|default_if_none:"-" }}</td>
+      <td>{{ row.minimum|default_if_none:"-" }}</td>
+      <td>{{ row.maximum|default_if_none:"-" }}</td>
+      <td>{% if row.pass_rate is not None %}{{ row.pass_rate }}{% else %}-{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7">No scores recorded for this term/session yet.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Grade distribution</h2>
+{% if grade_chart %}
+{{ grade_chart|safe }}
+{% endif %}
+<table>
+  <caption>Grade distribution across subject results: the same figures as the chart above</caption>
+  <tr><th>Grade</th><th>Subject results</th><th>Share (%)</th></tr>
+  {% for row in grade_rows %}
+    <tr><td>{{ row.grade }}</td><td>{{ row.count }}</td><td>{{ row.percent }}</td></tr>
+  {% empty %}
+    <tr><td colspan="3">No graded results for this term/session yet.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Recent activity</h2>
+<table>
+  <caption>Most recent audit-log entries</caption>
+  <tr><th>When</th><th>Action</th><th>By</th><th>Detail</th></tr>
+  {% for entry in recent_audit %}
+    <tr>
+      <td>{{ entry.created_at }}</td>
+      <td>{{ entry.action }}</td>
+      <td>{{ entry.actor_label|default:"system" }}</td>
+      <td>{{ entry.detail }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No activity recorded yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

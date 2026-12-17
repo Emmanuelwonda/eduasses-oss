@@ -1,0 +1,81 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Guardian links - {{ student.full_name }} - EduAssess{% endblock %}
+{% block content %}
+<h1>Guardian links &middot; {{ student.full_name }} ({{ student.student_id }})</h1>
+<p>
+  {% if session %}{{ session }} &middot; {% endif %}{{ term }} &middot;
+  <a href="{% url 'eduassess:student_detail' student.pk %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Back to student</a>
+</p>
+<p>
+  A guardian link opens only this student's teacher-approved report for
+  one term/session. Anyone holding the link can open it until it expires
+  or you revoke it, so share it privately with the guardian. The link is
+  shown once when created; only a hash is stored, so it cannot be shown
+  again later.
+</p>
+{% if unavailable %}
+<p><strong>Guardian links are not available in this installation</strong>
+(the access models/services are missing).</p>
+{% endif %}
+
+{% if issued_url %}
+<h2>New guardian link &mdash; copy it now</h2>
+<p>This link is shown only once. It expires
+{% if issued_link %}{{ issued_link.expires_at }}{% endif %}.</p>
+<p><label>Guardian link
+  <input type="text" readonly value="{{ issued_url }}" size="80"
+         onclick="this.select()">
+</label></p>
+{% endif %}
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <button type="submit">Show</button>
+</form>
+
+<h2>Create a guardian link</h2>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="issue">
+  <input type="hidden" name="term" value="{{ term }}">
+  <input type="hidden" name="session" value="{{ session }}">
+  {{ form.as_p }}
+  <button type="submit">Create link for {{ term }}{% if session %} ({{ session }}){% endif %}</button>
+</form>
+
+<h2>Existing links</h2>
+<table>
+  <caption>Guardian links issued for {{ student.full_name }}</caption>
+  <tr>
+    <th>Label</th><th>Term</th><th>Session</th><th>Status</th>
+    <th>Created</th><th>Expires</th><th>Last opened</th><th>Opens</th><th></th>
+  </tr>
+  {% for link in links %}
+    <tr>
+      <td>{{ link.label|default:"-" }}</td>
+      <td>{{ link.term }}</td>
+      <td>{{ link.session|default:"-" }}</td>
+      <td>{% if link.revoked_at %}Revoked{% elif link.is_active %}Active{% else %}Expired{% endif %}</td>
+      <td>{{ link.created_at }}</td>
+      <td>{{ link.expires_at }}</td>
+      <td>{{ link.last_accessed_at|default:"Never" }}</td>
+      <td>{{ link.access_count }}</td>
+      <td>
+        {% if link.is_active %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="revoke">
+          <input type="hidden" name="link_id" value="{{ link.pk }}">
+          <input type="hidden" name="term" value="{{ term }}">
+          <input type="hidden" name="session" value="{{ session }}">
+          <button type="submit">Revoke</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="9">No guardian links issued for this student yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

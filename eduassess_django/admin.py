@@ -7,8 +7,9 @@ audit log is read-only so its history cannot be rewritten casually.
 from django.contrib import admin
 
 from .models import (
-    Attendance, AuditLog, CommentApproval, DomainRating,
-    PromotionDecision, Remark, SchoolClass, Score, Student, Subject,
+    ApiKey, Attendance, AuditLog, CommentApproval, DomainRating,
+    GuardianAccessLink, NotificationOutbox, PromotionDecision, Remark,
+    SchoolClass, Score, Student, Subject,
 )
 
 
@@ -136,3 +137,65 @@ class PromotionDecisionAdmin(admin.ModelAdmin):
     autocomplete_fields = ("student", "decided_by")
     readonly_fields = ("created_at", "updated_at")
     ordering = ("student__full_name", "session", "term")
+
+
+@admin.register(GuardianAccessLink)
+class GuardianAccessLinkAdmin(admin.ModelAdmin):
+    # Links are issued via services.issue_guardian_link so the raw
+    # token is shown once; the admin only inspects/revokes. Only the
+    # hash exists here, and it is read-only.
+    list_display = (
+        "student", "session", "term", "label", "is_active",
+        "expires_at", "revoked_at", "access_count", "last_accessed_at",
+        "created_by", "created_at",
+    )
+    list_filter = ("session", "term")
+    search_fields = ("student__student_id", "student__full_name", "label")
+    autocomplete_fields = ("student", "created_by")
+    readonly_fields = (
+        "token_hash", "created_at", "last_accessed_at", "access_count",
+    )
+    ordering = ("-created_at",)
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(ApiKey)
+class ApiKeyAdmin(admin.ModelAdmin):
+    # Keys are created via services.create_api_key so the raw key is
+    # shown once; the admin only inspects/revokes by prefix.
+    list_display = (
+        "name", "prefix", "scope", "is_active", "created_by",
+        "created_at", "last_used_at", "revoked_at",
+    )
+    list_filter = ("scope",)
+    search_fields = ("name", "prefix")
+    autocomplete_fields = ("created_by",)
+    readonly_fields = ("prefix", "key_hash", "created_at", "last_used_at")
+    ordering = ("-created_at",)
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(NotificationOutbox)
+class NotificationOutboxAdmin(admin.ModelAdmin):
+    # Rows are queued via services.queue_report_notification. An
+    # operator whose own sender delivered a row may mark it
+    # sent/failed here; EduAssess itself never sends.
+    list_display = (
+        "id", "student", "channel", "recipient", "status",
+        "session", "term", "created_at", "created_by",
+    )
+    list_filter = ("channel", "status", "session", "term")
+    search_fields = (
+        "recipient", "subject",
+        "student__student_id", "student__full_name",
+    )
+    autocomplete_fields = ("student", "created_by")
+    readonly_fields = ("created_at",)
+    ordering = ("created_at", "id")
+
+    def has_add_permission(self, request):
+        return False

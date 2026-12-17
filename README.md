@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.5.0). It is built
+> **Honest status:** this is a new project (v0.6.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -31,6 +31,26 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v0.6
+
+- **Staff dashboard** — class/student counts, pending approvals, AI
+  usage vs monthly cap, recent audit, subject pass-rate and grade
+  distribution charts (accessible inline SVG with data tables, no
+  external assets).
+- **Guardian report links** — signed, expiring, revocable links per
+  student + term. Only the hash is stored; the guardian sees only
+  that student's teacher-approved report (HTML + PDF). Bad, expired,
+  revoked or not-yet-approved all return the same generic 404, and
+  access is audited. See [docs/guardian-access.md](docs/guardian-access.md).
+- **API keys + pagination/search** — hashed, revocable, scoped
+  (`read` vs `generate`) API keys shown once, alongside staff
+  session auth; `api/results/` supports `?q=&page=&per_page=`.
+- **Notification outbox (recorded-only)** — report-ready email/SMS/
+  WhatsApp records rendered from real data. Nothing is sent without
+  a provider configured by the host school; unconfigured channels
+  are honestly `not_configured`. List them with
+  `python manage.py list_notification_outbox`.
 
 ## What's in v0.5
 
@@ -200,6 +220,8 @@ own provider before trusting it with real comments, and see
 - [AI provider setup](docs/ai-provider-setup.md) — env vars, error
   codes, timeout/retries, monthly cap, usage/cost accounting,
   privacy checklist.
+- [Guardian access](docs/guardian-access.md) — signed expiring
+  report links, dashboard, API keys, notification outbox.
 - [Releasing](docs/releasing.md) — maintainer checklist: verify,
   build sdist/wheel, tag, GitHub release, PyPI when ready.
 
@@ -218,6 +240,8 @@ own provider before trusting it with real comments, and see
       their own data, and fixes from that feedback
 - [ ] Verified, sourced grading presets (only with citations)
 - [x] Packaging metadata + maintainer releasing guide
+- [x] Staff dashboard, guardian report links, scoped API keys,
+      pagination/search, recorded-only notification outbox
 - [ ] PyPI release (maintainer decision; not yet published)
 - [ ] Localisation (i18n) of comment templates
 

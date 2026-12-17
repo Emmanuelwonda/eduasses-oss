@@ -1,14 +1,20 @@
-"""Staff-only views for the EduAssess Django layer.
+"""Views for the EduAssess Django layer.
 
-Every view requires a logged-in staff user: student scores and report
-comments are not public data. HTML views redirect anonymous users to
+Staff HTML views require a logged-in staff user: student scores and
+report comments are not public data. They redirect anonymous users to
 the login page and return 403 for logged-in non-staff users. The JSON
-API (``api_*`` views) never redirects: anonymous and non-staff callers
-both get a ``403`` JSON error, which is easier for API clients to
-handle than an HTML login page. State changes are POST-only and
-CSRF-protected by Django's middleware plus ``{% csrf_token %}`` in the
-templates. No raw SQL is used anywhere; grading/AI rules come from the
-``eduassess`` core via ``services``.
+API (``api_*`` views) never redirects: callers authenticate either
+with a staff session or with a scoped API key (``Authorization:
+Bearer <key>`` / ``X-Api-Key``; see ``api_auth_required``) and get a
+``403`` JSON error on failure. The one public surface is the guardian
+report link (``guardian/<token>/``): the unguessable signed token is
+the only identifier, every failure is the same generic 404, and only
+that student's teacher-approved report for the link's term/session is
+shown. State changes are POST-only; session-authenticated POSTs stay
+CSRF-protected (API-key requests are exempt, as the key header itself
+cannot be sent by a cross-site form). No raw SQL is used anywhere;
+grading/AI/access rules come from the ``eduassess`` core via
+``services``.
 """
 from functools import wraps
 import inspect
@@ -17,7 +23,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -27,8 +33,9 @@ from eduassess.report import render_report_card_html
 
 from . import services
 from .forms import (
-    AttendanceForm, CommentDecisionForm, CSVImportForm, DomainRatingForm,
-    GenerateCommentForm, PromotionFinalizeForm, RemarkForm,
+    ApiKeyForm, AttendanceForm, CommentDecisionForm, CSVImportForm,
+    DomainRatingForm, GenerateCommentForm, GuardianLinkForm,
+    NotificationForm, PromotionFinalizeForm, RemarkForm,
 )
 from .models import (
     Attendance, CommentApproval, DomainRating, PromotionDecision, Remark,
@@ -451,28 +458,189 @@ def bulk_report_zip(request):
     return response
 
 
-def api_staff_required(view_func):
-    """JSON API gate: anonymous and non-staff callers get 403 JSON.
+def _api_key_raw(request):
+    """Raw API key from ``X-Api-Key`` or ``Authorization: Bearer``."""
+    headers = getattr(request, "headers", {}) or {}
+    raw = (headers.get("X-Api-Key") or "").strip()
+    if raw:
+        return raw
+    authorization = (headers.get("Authorization") or "").strip()
+    scheme, _, credential = authorization.partition(" ")
+    if scheme.lower() == "bearer" and credential.strip():
+        return credential.strip()
+    return None
 
-    Unlike the HTML views there is no redirect to a login page; API
-    clients authenticate with the same session cookie as the staff
-    pages and receive ``{"error": ...}`` on failure.
+
+def _authenticate_api_key(request):
+    """ApiKey row for the request's key header, or ``None``.
+
+    Cached on the request so stacked decorators authenticate (and
+    stamp ``last_used_at``) once. Any failure -- unknown, revoked or
+    malformed key, or the service being unavailable -- is simply
+    "not authenticated"; the caller decides the generic 403.
+    """
+    if hasattr(request, "_eduassess_api_key_row"):
+        return request._eduassess_api_key_row
+    row = None
+    raw = _api_key_raw(request)
+    authenticate = getattr(services, "authenticate_api_key", None)
+    if raw and authenticate is not None:
+        try:
+            row = authenticate(raw)
+        except Exception:
+            row = None
+        if row is not None and not _row_is_active(row):
+            row = None
+    request._eduassess_api_key_row = row
+    return row
+
+
+def _row_is_active(row):
+    """``is_active`` as property or method; missing means active."""
+    value = getattr(row, "is_active", True)
+    if callable(value):
+        value = value()
+    return bool(value)
+
+
+def _api_key_allows(row, scope):
+    allows = getattr(services, "api_key_allows", None)
+    if allows is not None:
+        try:
+            return bool(allows(row, scope))
+        except Exception:
+            return False
+    # Fallback if the service helper is absent: generate implies read.
+    row_scope = getattr(row, "scope", "")
+    return row_scope == scope or (row_scope == "generate" and scope == "read")
+
+
+def _csrf_dummy_view(request):  # pragma: no cover - never called
+    return None
+
+
+def _csrf_failure(request):
+    """Run Django's CSRF check manually; failure response or ``None``.
+
+    API views are marked ``csrf_exempt`` so key-authenticated requests
+    are not blocked, but session-authenticated POSTs must keep the
+    protection they had before API keys existed, so the gate re-runs
+    the middleware's own check for them.
+    """
+    from django.middleware.csrf import CsrfViewMiddleware
+
+    middleware = CsrfViewMiddleware(lambda req: None)
+    return middleware.process_view(request, _csrf_dummy_view, (), {})
+
+
+def _api_gate(request, scope):
+    """``None`` if the request may proceed, else a 403 response.
+
+    ``scope`` is ``"read"``/``"generate"``, or ``None`` for "staff
+    session or any valid key" (``api_staff_required``). A valid key
+    with sufficient scope passes without CSRF (a cross-site form
+    cannot set the key header); a staff session passes only with the
+    usual CSRF check on unsafe methods; everyone else gets the same
+    403 JSON the API has always returned.
+    """
+    user = getattr(request, "user", None)
+    authenticated = bool(user is not None and user.is_authenticated)
+    is_staff = bool(authenticated and user.is_staff)
+    row = _authenticate_api_key(request) if _api_key_raw(request) else None
+    if row is not None and (scope is None or _api_key_allows(row, scope)):
+        request.api_key = row
+        return None
+    if authenticated:
+        failure = _csrf_failure(request)
+        if failure is not None:
+            return failure
+        if is_staff:
+            return None
+        return JsonResponse({"error": "staff access required"}, status=403)
+    if row is not None:
+        return JsonResponse(
+            {"error": "insufficient scope", "code": "insufficient_scope"},
+            status=403,
+        )
+    return JsonResponse({"error": "authentication required"}, status=403)
+
+
+def api_staff_required(view_func):
+    """JSON API gate: staff session or any valid API key, else 403 JSON.
+
+    Unlike the HTML views there is no redirect to a login page.
+    Scope enforcement for key callers is layered on with
+    ``api_auth_required`` underneath this decorator.
     """
 
     @wraps(view_func)
     def _wrapped(request, *args, **kwargs):
-        user = getattr(request, "user", None)
-        if user is None or not user.is_authenticated:
-            return JsonResponse(
-                {"error": "authentication required"}, status=403
-            )
-        if not user.is_staff:
-            return JsonResponse(
-                {"error": "staff access required"}, status=403
-            )
+        failure = _api_gate(request, None)
+        if failure is not None:
+            return failure
         return view_func(request, *args, **kwargs)
 
+    # CSRF is enforced selectively inside _api_gate (session POSTs),
+    # so the middleware must not block key-authenticated requests.
+    _wrapped.csrf_exempt = True
     return _wrapped
+
+
+def api_auth_required(scope="read"):
+    """Require a staff session or an API key allowed ``scope``.
+
+    Usage: ``@api_auth_required("read")`` /
+    ``@api_auth_required("generate")``. Failures are 403 JSON, never
+    a login redirect. Session POSTs keep CSRF protection; requests
+    authenticated by a sufficiently-scoped key are CSRF-exempt.
+    """
+
+    def decorator(view_func):
+        @wraps(view_func)
+        def _wrapped(request, *args, **kwargs):
+            failure = _api_gate(request, scope)
+            if failure is not None:
+                return failure
+            return view_func(request, *args, **kwargs)
+
+        _wrapped.csrf_exempt = True
+        return _wrapped
+
+    return decorator
+
+
+def _api_actor(request):
+    """Actor for audit trails: the staff user, or the key's label.
+
+    A key never impersonates its creator in the audit log; actions
+    taken with it are attributed to ``api-key:<name>``.
+    """
+    user = getattr(request, "user", None)
+    if user is not None and user.is_authenticated and user.is_staff:
+        return user
+    row = getattr(request, "api_key", None)
+    if row is not None:
+        label = getattr(row, "name", "") or getattr(row, "prefix", "") \
+            or getattr(row, "pk", "")
+        return f"api-key:{label}"
+    return None
+
+
+def _api_params(request):
+    """POST form fields merged with a JSON body, if one was sent."""
+    params = dict(request.POST.items())
+    content_type = (getattr(request, "content_type", "") or "").lower()
+    if "application/json" in content_type:
+        import json
+
+        try:
+            body = json.loads(request.body.decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            body = {}
+        if isinstance(body, dict):
+            for key, value in body.items():
+                params.setdefault(key, value)
+    return params
 
 
 def _api_results(request):
@@ -484,22 +652,91 @@ def _api_results(request):
 
 
 @api_staff_required
+@api_auth_required("read")
 def api_results(request):
-    """GET api/results/?term=&session=&class_id= -- ranked results JSON."""
+    """GET api/results/?term=&session=&class_id=&q=&page=&per_page=
+
+    Ranked results JSON with search (``q`` matches student_id, name
+    or class_name, case-insensitively) and pagination. The original
+    keys (``term``/``session``/``class_id``/``summary``/``results``)
+    are unchanged; ``summary`` still describes the whole filtered-by-
+    class cohort, and pagination metadata is added under
+    ``pagination`` (plus top-level aliases). Without ``per_page``
+    the whole (searched) cohort is returned on one page, as before
+    pagination existed, up to the core paginator's 100-per-page cap.
+    """
     term, session, class_id, results = _api_results(request)
+    dicts = [
+        services.result_to_dict(r, term=term, session=session)
+        for r in results
+    ]
+    query = request.GET.get("q", "") or request.GET.get("search", "")
+    filtered = _search_filter(dicts, query)
+    page = request.GET.get("page", 1)
+    per_page = request.GET.get("per_page")
+    if per_page is None:
+        per_page = min(max(len(filtered), 1), 100)
+    try:
+        paged = _paginate(filtered, page, per_page)
+    except ValueError:
+        return JsonResponse(
+            {"error": "page and per_page must be integers"}, status=400
+        )
+    pagination = {
+        key: paged[key]
+        for key in ("page", "per_page", "total", "total_pages",
+                    "has_next", "has_previous")
+    }
     return JsonResponse({
         "term": term,
         "session": session,
         "class_id": class_id,
+        "query": query,
         "summary": services.summarise(results),
-        "results": [
-            services.result_to_dict(r, term=term, session=session)
-            for r in results
-        ],
+        "results": paged["results"],
+        "pagination": pagination,
+        **pagination,
     })
 
 
+def _search_filter(dicts, query):
+    try:
+        from eduassess.access import search_filter
+    except ImportError:  # core helper absent: same semantics inline
+        needle = (query or "").strip().casefold()
+        if not needle:
+            return list(dicts)
+        fields = ("student_id", "full_name", "name", "class_name")
+        return [
+            d for d in dicts
+            if any(needle in str(d.get(f, "")).casefold() for f in fields)
+        ]
+    return search_filter(dicts, query)
+
+
+def _paginate(items, page, per_page):
+    try:
+        from eduassess.access import paginate
+    except ImportError:  # core helper absent: same semantics inline
+        import math
+
+        page = max(1, int(page))
+        per_page = min(100, max(1, int(per_page)))
+        total = len(items)
+        total_pages = math.ceil(total / per_page) if total else 0
+        start = (page - 1) * per_page
+        return {
+            "results": list(items)[start:start + per_page],
+            "page": page, "per_page": per_page, "total": total,
+            "total_pages": total_pages,
+            "has_next": page < total_pages,
+            "has_previous": page > 1,
+        }
+    return paginate(items, page, per_page)
+
+
 @api_staff_required
+@api_auth_required("read")
 def api_broadsheet(request):
     """GET api/broadsheet/?term=&session=&class_id= -- broadsheet JSON."""
     term, session, class_id, results = _api_results(request)
@@ -517,6 +754,7 @@ def api_broadsheet(request):
 
 
 @api_staff_required
+@api_auth_required("read")
 def api_analytics(request):
     """GET api/analytics/?term=&session=&class_id= -- subject analytics JSON."""
     term, session, class_id, results = _api_results(request)
@@ -712,6 +950,7 @@ def transcript_csv(request, pk):
 
 
 @api_staff_required
+@api_auth_required("read")
 def api_transcript(request, pk):
     """GET api/transcript/<pk>/ -- cumulative transcript JSON."""
     student = get_object_or_404(Student, pk=pk)
@@ -720,6 +959,7 @@ def api_transcript(request, pk):
 
 
 @api_staff_required
+@api_auth_required("read")
 def api_promotions(request):
     """GET api/promotions/?term=&session=&class_id= -- decisions JSON."""
     term, session, class_id = _filters(request)
@@ -734,6 +974,7 @@ def api_promotions(request):
 
 
 @api_staff_required
+@api_auth_required("generate")
 @require_POST
 def api_generate_comment(request, pk):
     """POST api/students/<pk>/generate-comment/ -- pending suggestion JSON.
@@ -745,13 +986,14 @@ def api_generate_comment(request, pk):
     before it can print.
     """
     student = get_object_or_404(Student, pk=pk)
-    term = _term_from(request, "POST")
-    session = _session_from(request, "POST")
-    style = (request.POST.get("style") or "").strip() or None
-    language = (request.POST.get("language") or "").strip() or None
+    params = _api_params(request)
+    term = services.normalise_term(params.get("term"))
+    session = services.normalise_session(params.get("session"))
+    style = str(params.get("style") or "").strip() or None
+    language = str(params.get("language") or "").strip() or None
     try:
         approval = services.create_comment_suggestion(
-            student, term=term, actor=request.user, session=session,
+            student, term=term, actor=_api_actor(request), session=session,
             style=style, language=language,
         )
     except AIError as exc:
@@ -777,6 +1019,7 @@ def api_generate_comment(request, pk):
 
 
 @api_staff_required
+@api_auth_required("read")
 def api_ai_usage(request):
     """GET api/ai-usage/ -- this month's calls/cap/reported usage JSON."""
     try:
@@ -785,3 +1028,683 @@ def api_ai_usage(request):
         return JsonResponse({"error": str(exc), "code": "invalid_request"},
                             status=400)
     return JsonResponse({"ai_usage": summary})
+
+
+# ---------------------------------------------------------------------------
+# v0.6: dashboard, guardian links, API keys, notification outbox
+#
+# The models/services behind these views (GuardianAccessLink, ApiKey,
+# NotificationOutbox and their service functions) are looked up lazily
+# via _service()/_model() so this module still imports -- and the
+# pre-v0.6 views keep working -- in an installation where they are
+# absent; the affected pages then say so plainly instead of crashing.
+# ---------------------------------------------------------------------------
+
+def _service(name):
+    return getattr(services, name, None)
+
+
+def _model(name):
+    try:
+        from . import models
+    except ImportError:
+        return None
+    return getattr(models, name, None)
+
+
+def _iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _field(obj, name, default=None):
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+# --- Dashboard -------------------------------------------------------------
+
+def _subject_rows(analytics):
+    """Normalise subject_analytics (dict or list) to template rows."""
+    if isinstance(analytics, dict):
+        items = [(subject, analytics[subject]) for subject in sorted(analytics)]
+    elif isinstance(analytics, (list, tuple)):
+        items = [
+            (_field(stats, "subject") or _field(stats, "name") or "", stats)
+            for stats in analytics
+        ]
+    else:
+        items = []
+    rows = []
+    for subject, stats in items:
+        stats = stats or {}
+        distribution = _field(stats, "distribution") or {}
+        if isinstance(distribution, dict):
+            distribution_items = list(distribution.items())
+        else:
+            distribution_items = list(distribution)
+        pass_rate = _field(stats, "pass_rate")
+        try:
+            pass_rate = float(pass_rate) if pass_rate is not None else None
+        except (TypeError, ValueError):
+            pass_rate = None
+        rows.append({
+            "subject": subject,
+            "count": _field(stats, "count"),
+            "mean": _field(stats, "mean"),
+            "median": _field(stats, "median"),
+            "minimum": _field(stats, "minimum"),
+            "maximum": _field(stats, "maximum"),
+            "pass_rate": pass_rate,
+            "distribution_items": distribution_items,
+        })
+    return rows
+
+
+def _grade_rows(distribution, subject_rows):
+    """Normalise grade_distribution to rows with count + percent.
+
+    Falls back to aggregating the per-subject distributions when the
+    dashboard payload carries no overall distribution.
+    """
+    pairs = []
+    if isinstance(distribution, dict):
+        pairs = list(distribution.items())
+    elif isinstance(distribution, (list, tuple)):
+        for entry in distribution:
+            if isinstance(entry, (list, tuple)) and len(entry) == 2:
+                pairs.append((entry[0], entry[1]))
+            else:
+                grade = _field(entry, "grade") or _field(entry, "label") or ""
+                count = _field(entry, "count")
+                if count is None:
+                    count = _field(entry, "value", 0)
+                pairs.append((grade, count))
+    if not pairs:
+        totals = {}
+        for row in subject_rows:
+            for grade, count in row["distribution_items"]:
+                totals[grade] = totals.get(grade, 0) + (count or 0)
+        pairs = list(totals.items())
+    cleaned = []
+    for grade, count in pairs:
+        try:
+            count = int(count)
+        except (TypeError, ValueError):
+            count = 0
+        cleaned.append((str(grade), count))
+    total = sum(count for _grade, count in cleaned)
+    return [
+        {
+            "grade": grade,
+            "count": count,
+            "percent": round(100.0 * count / total, 2) if total else 0.0,
+        }
+        for grade, count in cleaned
+    ]
+
+
+def _audit_rows(entries):
+    rows = []
+    for entry in entries or []:
+        rows.append({
+            "action": _field(entry, "action", ""),
+            "actor_label": _field(entry, "actor_label", "")
+                           or str(_field(entry, "actor", "") or ""),
+            "student": _field(entry, "student", ""),
+            "detail": _field(entry, "detail", ""),
+            "created_at": _field(entry, "created_at", ""),
+        })
+    return rows
+
+
+def _svg_chart(pairs, title):
+    """Accessible inline SVG via the core, or "" when unavailable."""
+    if not pairs:
+        return ""
+    try:
+        from eduassess.access import svg_bar_chart
+    except ImportError:
+        return ""
+    try:
+        return svg_bar_chart(pairs, title)
+    except (TypeError, ValueError):
+        return ""
+
+
+@staff_required
+def dashboard(request):
+    """Staff dashboard: counts, pending approvals, charts + tables.
+
+    Charts are inline SVG from the core (no external assets) and are
+    always paired with the same numbers as a data table, so nothing
+    is conveyed by the picture alone.
+    """
+    term, session, _class_id = _filters(request)
+    dashboard_data = _service("dashboard_data")
+    if dashboard_data is None:
+        return HttpResponse(
+            "The dashboard is not available in this installation "
+            "(services.dashboard_data is missing).",
+            status=503,
+            content_type="text/plain; charset=utf-8",
+        )
+    data = dict(dashboard_data(term, session) or {})
+    subject_rows = _subject_rows(data.get("subject_analytics"))
+    grade_rows = _grade_rows(data.get("grade_distribution"), subject_rows)
+    ai_usage = data.get("ai_usage")
+    if not isinstance(ai_usage, dict):
+        ai_usage = {"calls": ai_usage} if ai_usage is not None else {}
+    summary = data.get("summary")
+    if not isinstance(summary, dict):
+        summary = {}
+    context = {
+        "term": term,
+        "session": session,
+        "data": data,
+        "class_count": data.get("class_count"),
+        "student_count": data.get("student_count"),
+        "pending_approvals": data.get("pending_approvals"),
+        "approved_comments": data.get("approved_comments"),
+        "ai_usage": ai_usage,
+        "summary": summary,
+        "recent_audit": _audit_rows(data.get("recent_audit")),
+        "subject_rows": subject_rows,
+        "grade_rows": grade_rows,
+        "pass_rate_chart": _svg_chart(
+            [(row["subject"], row["pass_rate"]) for row in subject_rows
+             if row["pass_rate"] is not None],
+            "Subject pass rates (%)",
+        ),
+        "grade_chart": _svg_chart(
+            [(row["grade"], row["percent"]) for row in grade_rows],
+            "Grade distribution (% of subject results)",
+        ),
+    }
+    return render(request, "eduassess_django/dashboard.html", context)
+
+
+# --- Guardian links --------------------------------------------------------
+
+def _guardian_link_dict(row):
+    return {
+        "id": getattr(row, "pk", None),
+        "label": getattr(row, "label", ""),
+        "term": getattr(row, "term", ""),
+        "session": getattr(row, "session", ""),
+        "expires_at": _iso(getattr(row, "expires_at", None)),
+        "revoked_at": _iso(getattr(row, "revoked_at", None)),
+        "created_at": _iso(getattr(row, "created_at", None)),
+        "last_accessed_at": _iso(getattr(row, "last_accessed_at", None)),
+        "access_count": getattr(row, "access_count", None),
+        "is_active": _row_is_active(row),
+    }
+
+
+def _guardian_url(request, token):
+    from django.urls import reverse
+
+    path = reverse("eduassess:guardian_report", kwargs={"token": token})
+    return request.build_absolute_uri(path)
+
+
+def _guardian_links_url(student):
+    from django.urls import reverse
+
+    return reverse("eduassess:guardian_links", kwargs={"pk": student.pk})
+
+
+@staff_required
+def guardian_links(request, pk):
+    """Staff page: list, issue and revoke a student's guardian links.
+
+    The signed link is shown exactly once, in the response to the
+    issuing POST; only its hash is stored, so it cannot be shown
+    again -- issue a new link instead. Revoking takes effect
+    immediately.
+    """
+    student = get_object_or_404(
+        Student.objects.select_related("school_class"), pk=pk
+    )
+    term, session, _class_id = _filters(request)
+    form = GuardianLinkForm(initial={"days": 30})
+    issued_url = ""
+    issued_link = None
+    if request.method == "POST":
+        action = request.POST.get("action", "issue")
+        term, session, _class_id = _filters(request, "POST")
+        if action == "revoke":
+            model = _model("GuardianAccessLink")
+            revoke = _service("revoke_guardian_link")
+            row = None
+            if model is not None:
+                row = model.objects.filter(
+                    pk=request.POST.get("link_id"), student=student
+                ).first()
+            if row is None or revoke is None:
+                messages.error(request, "That guardian link was not found.")
+            else:
+                try:
+                    revoke(row, request.user)
+                except (ValueError, PermissionError) as exc:
+                    messages.error(request, str(exc))
+                else:
+                    messages.success(
+                        request,
+                        "Guardian link revoked. It no longer opens "
+                        "the report.",
+                    )
+            return redirect(
+                f"{_guardian_links_url(student)}{_period_query(term, session)}"
+            )
+        form = GuardianLinkForm(request.POST)
+        issue = _service("issue_guardian_link")
+        if not form.is_valid():
+            messages.error(request, _form_error_text(form))
+        elif issue is None:
+            messages.error(
+                request,
+                "Guardian links are not available in this installation "
+                "(services.issue_guardian_link is missing).",
+            )
+        else:
+            try:
+                issued_link, token = issue(
+                    student, term, session,
+                    form.cleaned_data["days"], request.user,
+                    form.cleaned_data["label"],
+                )
+            except (ValueError, PermissionError) as exc:
+                messages.error(request, str(exc))
+            else:
+                issued_url = _guardian_url(request, token)
+                messages.success(
+                    request,
+                    "Guardian link created. Copy it now: for security "
+                    "it is shown only once and cannot be retrieved "
+                    "later.",
+                )
+                form = GuardianLinkForm(initial={"days": 30})
+    model = _model("GuardianAccessLink")
+    links = (
+        model.objects.filter(student=student).order_by("-created_at", "-id")
+        if model is not None else []
+    )
+    return render(
+        request,
+        "eduassess_django/guardian_links.html",
+        {
+            "student": student,
+            "term": term,
+            "session": session,
+            "form": form,
+            "links": links,
+            "issued_url": issued_url,
+            "issued_link": issued_link,
+            "unavailable": model is None or _service("issue_guardian_link") is None,
+        },
+    )
+
+
+def _session_staff_or_403(request):
+    """Guardian-link API is staff-session only, never API-key."""
+    user = getattr(request, "user", None)
+    if user is not None and user.is_authenticated and user.is_staff:
+        return None
+    return JsonResponse({"error": "staff access required"}, status=403)
+
+
+@api_staff_required
+@require_POST
+def api_issue_guardian_link(request, pk):
+    """POST api/students/<pk>/guardian-links/ -- issue a link (staff).
+
+    Staff session only (an API key, even generate-scope, cannot mint
+    guardian links), so session CSRF protection applies. The signed
+    URL is returned once, in this response.
+    """
+    failure = _session_staff_or_403(request)
+    if failure is not None:
+        return failure
+    try:
+        student = Student.objects.get(pk=pk)
+    except Student.DoesNotExist:
+        return JsonResponse({"error": "student not found"}, status=404)
+    params = _api_params(request)
+    form = GuardianLinkForm({
+        "days": params.get("days", 30),
+        "label": params.get("label", ""),
+    })
+    if not form.is_valid():
+        return JsonResponse(
+            {"error": _form_error_text(form),
+             "errors": {k: list(v) for k, v in form.errors.items()}},
+            status=400,
+        )
+    issue = _service("issue_guardian_link")
+    if issue is None:
+        return JsonResponse(
+            {"error": "guardian links are not available in this "
+                      "installation"},
+            status=503,
+        )
+    term = services.normalise_term(params.get("term"))
+    session = services.normalise_session(params.get("session"))
+    try:
+        row, token = issue(
+            student, term, session, form.cleaned_data["days"],
+            request.user, form.cleaned_data["label"],
+        )
+    except (ValueError, PermissionError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    payload = _guardian_link_dict(row)
+    payload.update({
+        "student_id": student.student_id,
+        "url": _guardian_url(request, token),
+        "guardian_link": _guardian_link_dict(row),
+    })
+    return JsonResponse(payload, status=201)
+
+
+@api_staff_required
+@require_POST
+def api_revoke_guardian_link(request, link_id):
+    """POST api/guardian-links/<id>/revoke/ -- revoke a link (staff)."""
+    failure = _session_staff_or_403(request)
+    if failure is not None:
+        return failure
+    model = _model("GuardianAccessLink")
+    revoke = _service("revoke_guardian_link")
+    if model is None or revoke is None:
+        return JsonResponse(
+            {"error": "guardian links are not available in this "
+                      "installation"},
+            status=503,
+        )
+    row = model.objects.filter(pk=link_id).first()
+    if row is None:
+        return JsonResponse({"error": "guardian link not found"}, status=404)
+    try:
+        revoke(row, request.user)
+    except (ValueError, PermissionError) as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    payload = _guardian_link_dict(row)
+    payload["revoked"] = True
+    return JsonResponse(payload)
+
+
+def _guardian_404():
+    # One generic message for every failure: unknown, expired,
+    # revoked, malformed token, or no approved report yet. Nothing
+    # here may distinguish those cases or enumerate students.
+    return Http404("Report not found.")
+
+
+def _resolve_guardian(token):
+    """GuardianAccessLink row for a token, or ``None`` on any failure."""
+    resolve = _service("resolve_guardian_link")
+    if resolve is None or not token:
+        return None
+    try:
+        row = resolve(token)
+    except Exception:
+        return None
+    if row is None or getattr(row, "student", None) is None:
+        return None
+    # Defence in depth: re-check revocation/expiry even though the
+    # service is expected to have done so.
+    if getattr(row, "revoked_at", None) is not None:
+        return None
+    expires_at = getattr(row, "expires_at", None)
+    if expires_at is not None:
+        from django.utils import timezone
+
+        now = timezone.now()
+        if timezone.is_naive(expires_at):
+            from datetime import timezone as dt_timezone
+
+            expires_at = timezone.make_aware(expires_at, dt_timezone.utc)
+        if now >= expires_at:
+            return None
+    if not _row_is_active(row):
+        return None
+    return row
+
+
+def _guardian_report(token):
+    """(row, student, term, session, result, workflow) or raise 404.
+
+    The report is the link's student and term/session only, and only
+    once a teacher has approved a comment: a pending or rejected
+    suggestion is indistinguishable from no report at all.
+    """
+    row = _resolve_guardian(token)
+    if row is None:
+        raise _guardian_404()
+    student = row.student
+    term = services.normalise_term(getattr(row, "term", None))
+    session = services.normalise_session(getattr(row, "session", ""))
+    try:
+        result, workflow = services.report_workflow(
+            student, term, session=session
+        )
+    except Exception:
+        raise _guardian_404()
+    approved_text = getattr(workflow, "approved_text", "") if workflow else ""
+    if workflow is None or not (approved_text or "").strip():
+        raise _guardian_404()
+    return row, student, term, session, result, workflow
+
+
+def _guardian_headers(response):
+    # The URL itself is the credential: keep it out of caches,
+    # search indexes and Referer headers.
+    response["Cache-Control"] = "no-store"
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    response["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def guardian_report(request, token):
+    """GET guardian/<token>/ -- the approved report, or generic 404."""
+    row, student, term, session, result, workflow = _guardian_report(token)
+    from django.urls import reverse
+
+    response = render(
+        request,
+        "eduassess_django/guardian_report.html",
+        {
+            "school_name": _school_name(),
+            "student": student,
+            "term": term,
+            "session": session,
+            "result": result,
+            "approved_text": workflow.approved_text,
+            "extras": services.report_extras(student, term, session),
+            "expires_at": getattr(row, "expires_at", None),
+            "pdf_url": reverse(
+                "eduassess:guardian_report_pdf", kwargs={"token": token}
+            ),
+        },
+    )
+    return _guardian_headers(response)
+
+
+def guardian_report_pdf(request, token):
+    """GET guardian/<token>/report.pdf -- same gate as the HTML page."""
+    row, student, term, session, result, workflow = _guardian_report(token)
+    try:
+        from eduassess.pdf_report import render_report_card_pdf
+    except ImportError:
+        return _guardian_headers(HttpResponse(
+            "PDF report cards are not available in this installation. "
+            "Use the web report page instead.",
+            status=503,
+            content_type="text/plain; charset=utf-8",
+        ))
+    extras = services.report_extras(student, term, session)
+    pdf = _call_pdf_renderer(
+        render_report_card_pdf, result, workflow, term, session,
+        extras=extras,
+    )
+    if isinstance(pdf, str):
+        pdf = pdf.encode("utf-8")
+    response = HttpResponse(pdf, content_type="application/pdf")
+    response["Content-Disposition"] = 'attachment; filename="report-card.pdf"'
+    return _guardian_headers(response)
+
+
+# --- API keys page ---------------------------------------------------------
+
+@staff_required
+def api_keys(request):
+    """Staff page: list, create (raw key shown once) and revoke keys."""
+    form = ApiKeyForm(initial={"scope": "read"})
+    raw_key = ""
+    created_key = None
+    if request.method == "POST":
+        action = request.POST.get("action", "create")
+        if action == "revoke":
+            model = _model("ApiKey")
+            revoke = _service("revoke_api_key")
+            row = None
+            if model is not None:
+                row = model.objects.filter(
+                    pk=request.POST.get("key_id")
+                ).first()
+            if row is None or revoke is None:
+                messages.error(request, "That API key was not found.")
+            else:
+                try:
+                    revoke(row, request.user)
+                except (ValueError, PermissionError) as exc:
+                    messages.error(request, str(exc))
+                else:
+                    messages.success(
+                        request,
+                        "API key revoked. It can no longer call the API.",
+                    )
+            from django.urls import reverse
+
+            return redirect(reverse("eduassess:api_keys"))
+        form = ApiKeyForm(request.POST)
+        create = _service("create_api_key")
+        if not form.is_valid():
+            messages.error(request, _form_error_text(form))
+        elif create is None:
+            messages.error(
+                request,
+                "API keys are not available in this installation "
+                "(services.create_api_key is missing).",
+            )
+        else:
+            try:
+                created_key, raw_key = create(
+                    form.cleaned_data["name"],
+                    form.cleaned_data["scope"],
+                    request.user,
+                )
+            except (ValueError, PermissionError) as exc:
+                messages.error(request, str(exc))
+                raw_key = ""
+            else:
+                messages.success(
+                    request,
+                    "API key created. Copy it now: for security it is "
+                    "shown only once and cannot be retrieved later.",
+                )
+                form = ApiKeyForm(initial={"scope": "read"})
+    model = _model("ApiKey")
+    keys = (
+        model.objects.all().order_by("-created_at", "-id")
+        if model is not None else []
+    )
+    return render(
+        request,
+        "eduassess_django/api_keys.html",
+        {
+            "form": form,
+            "keys": keys,
+            "raw_key": raw_key,
+            "created_key": created_key,
+            "unavailable": model is None or _service("create_api_key") is None,
+        },
+    )
+
+
+# --- Notification outbox page ----------------------------------------------
+
+@staff_required
+def outbox(request):
+    """Staff page: pending queued notifications + queue a new one.
+
+    Honest by construction: queueing records the message only.
+    EduAssess ships no email/SMS/WhatsApp sender, so nothing here has
+    been delivered until the host school connects its own service
+    and drains the outbox.
+    """
+    term, session, _class_id = _filters(request)
+    form = NotificationForm(initial={"term": term, "session": session})
+    if request.method == "POST":
+        form = NotificationForm(request.POST)
+        queue = _service("queue_report_notification")
+        if not form.is_valid():
+            messages.error(request, _form_error_text(form))
+        elif queue is None:
+            messages.error(
+                request,
+                "Notifications are not available in this installation "
+                "(services.queue_report_notification is missing).",
+            )
+        else:
+            data = form.cleaned_data
+            student = Student.objects.filter(pk=data["student_id"]).first()
+            if student is None:
+                messages.error(
+                    request,
+                    "No student with that database ID was found.",
+                )
+            else:
+                try:
+                    row = queue(
+                        student, data["term"], data["session"],
+                        data["channel"], data["recipient"],
+                        request.user, "",
+                    )
+                except (ValueError, PermissionError) as exc:
+                    messages.error(request, str(exc))
+                else:
+                    status = getattr(row, "status", "")
+                    if status == "pending":
+                        note = ("It is pending for the school's own "
+                                "sender; EduAssess has not sent it.")
+                    else:
+                        note = ("Nothing has been sent: no sending "
+                                "service is configured for this channel.")
+                    messages.success(
+                        request,
+                        f"Notification queued for {student.full_name} "
+                        f"via {data['channel']} (status: {status}). "
+                        f"{note}",
+                    )
+                    from django.urls import reverse
+
+                    return redirect(reverse("eduassess:outbox"))
+    pending = _service("pending_notifications")
+    notifications = []
+    if pending is not None:
+        try:
+            notifications = list(pending(100))
+        except TypeError:
+            notifications = list(pending())
+    return render(
+        request,
+        "eduassess_django/outbox.html",
+        {
+            "form": form,
+            "term": term,
+            "session": session,
+            "notifications": notifications,
+            "unavailable": pending is None,
+        },
+    )

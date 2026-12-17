@@ -1,19 +1,29 @@
 # JSON API (Django layer)
 
-New in v0.3; transcript and promotions endpoints added in v0.4. Read-only JSON endpoints over the same core computations
-as the HTML pages. No Django REST Framework dependency — plain
-`JsonResponse` views in `eduassess_django`.
+New in v0.3; transcript/promotions in v0.4, generate-comment and
+AI usage in v0.5, API keys + pagination/search in v0.6. JSON
+endpoints over the same core computations as the HTML pages. No
+Django REST Framework dependency — plain `JsonResponse` views in
+`eduassess_django`.
 
 ## Authentication
 
-Staff session cookie only (the same login as the HTML pages). There is
-no token auth, pagination, or write endpoint yet.
+Two ways in:
 
-- Anonymous or non-staff requests receive **403** with a JSON body:
-  `{"error": "authentication required"}` or
-  `{"error": "staff access required"}`. The API never redirects to a
-  login page.
-- Staff users (`is_staff=True`) get `200` JSON.
+- **Staff session cookie** (the same login as the HTML pages).
+  Session-authenticated POSTs keep CSRF protection.
+- **API key** — `Authorization: Bearer eak_...` or `X-Api-Key:
+  eak_...`. Keys are created by staff on the API keys page, shown
+  once, stored only as a hash, and revocable. Scopes: `read`
+  (results/broadsheet/analytics/transcript/promotions/ai-usage) and
+  `generate` (also `POST api/students/<pk>/generate-comment/`;
+  generate implies read). Key actions audit as `api-key:<name>`.
+
+Anonymous, non-staff, bad/revoked-key, or wrong-scope requests
+receive **403** JSON (`authentication required`, `staff access
+required`, or `insufficient scope`). The API never redirects to a
+login page. Guardian-link issue/revoke API endpoints are
+staff-session only — API keys cannot mint guardian links.
 
 ## Endpoints
 
@@ -23,7 +33,13 @@ you include `eduassess_django.urls`, e.g. `/eduassess/`.
 
 ### `GET api/results/`
 
-Ranked results for the selected term/session/class.
+Ranked results for the selected term/session/class. Supports
+`?q=` search (student id/name/class, case-insensitive) and
+`page`/`per_page` pagination (per_page capped at 100; invalid
+values return 400). Response keeps the original keys and adds
+`pagination` metadata (`page`, `per_page`, `total`, `total_pages`,
+`has_next`, `has_previous`); `summary` always covers the whole
+cohort, not just the page.
 
 ```json
 {

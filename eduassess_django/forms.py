@@ -218,3 +218,98 @@ class PromotionFinalizeForm(forms.Form):
         ],
     )
     note = forms.CharField(label="Note (optional)", required=False)
+
+
+class GuardianLinkForm(forms.Form):
+    """Issue a time-limited guardian report link (shown once).
+
+    The term/session the link is scoped to travel as separate
+    request fields (the staff page's current period), so this form
+    only carries how long the link lives and an optional label staff
+    can recognise it by later (e.g. "Mother"). The raw signed link
+    is displayed exactly once after issuing; only its hash is stored.
+    """
+
+    days = forms.IntegerField(
+        label="Valid for (days)", min_value=1, max_value=365, initial=30,
+        help_text="Between 1 and 365 days. The link stops working at "
+                  "expiry, or immediately when revoked.",
+    )
+    label = forms.CharField(
+        label="Label (optional)", max_length=100, required=False,
+        help_text='Who the link is for, e.g. "Mother". Shown to staff '
+                  "only, never to the guardian.",
+    )
+
+    def clean_label(self):
+        return self.cleaned_data["label"].strip()
+
+
+class ApiKeyForm(forms.Form):
+    """Create an API key; the raw key is shown exactly once.
+
+    ``read`` keys may call the read-only JSON endpoints; ``generate``
+    keys may additionally request AI comment suggestions (which still
+    stay pending until a teacher approves them). Only the key's hash
+    is stored, so a lost key must be revoked and replaced.
+    """
+
+    name = forms.CharField(
+        label="Key name", max_length=100,
+        help_text="What this key is for, e.g. the integration using it.",
+    )
+    scope = forms.ChoiceField(
+        label="Scope",
+        choices=[
+            ("read", "Read only"),
+            ("generate", "Read + generate comment suggestions"),
+        ],
+        initial="read",
+    )
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if not name:
+            raise forms.ValidationError("Give the key a name.")
+        return name
+
+
+class NotificationForm(forms.Form):
+    """Queue a "report is ready" notification for one student.
+
+    Queueing only records the message in the outbox; EduAssess ships
+    no email/SMS/WhatsApp sender, so nothing is delivered until the
+    host school connects its own sending service.
+    """
+
+    student_id = forms.IntegerField(
+        label="Student (database ID)", min_value=1,
+        help_text="The numeric ID from the student's page URL, not the "
+                  "school student_id.",
+    )
+    channel = forms.ChoiceField(
+        label="Channel",
+        choices=[
+            ("email", "Email"),
+            ("sms", "SMS"),
+            ("whatsapp", "WhatsApp"),
+        ],
+    )
+    recipient = forms.CharField(
+        label="Recipient", max_length=254,
+        help_text="Email address or phone number, matching the channel.",
+    )
+    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False)
+
+    def clean_recipient(self):
+        recipient = self.cleaned_data["recipient"].strip()
+        if not recipient:
+            raise forms.ValidationError("A recipient is required.")
+        return recipient
+
+    def clean_term(self):
+        return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])

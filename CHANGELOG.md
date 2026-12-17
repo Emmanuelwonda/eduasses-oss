@@ -5,6 +5,42 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+### Added
+- Core access helpers (`eduassess.access`): hashed expiring tokens
+  (constant-time compare, timezone-aware expiry/revocation checks),
+  pagination + search filtering, report-ready notification templates
+  (email/SMS/WhatsApp; no scores in the message), and accessible
+  inline SVG bar charts (escaped, `role="img"`, no external assets).
+- Staff dashboard page: class/student counts, pending approvals,
+  AI usage vs cap, recent audit, subject pass-rate and grade
+  distribution charts with data tables alongside.
+- Guardian report access: signed, expiring (1-365 days), revocable
+  links per student + term/session (migration `0005`; only the token
+  hash is stored). Staff issue/revoke UI + API; the public guardian
+  view shows only that student's teacher-approved report and PDF.
+  Unknown/expired/revoked/malformed/not-yet-approved all return the
+  identical generic 404; access is audited; responses are
+  `no-store`/`noindex`/`no-referrer`.
+- API keys: hashed, revocable, scoped (`read` / `generate`; generate
+  implies read), shown once at creation, staff-managed page.
+  `Authorization: Bearer` or `X-Api-Key` alongside staff session
+  auth; session POSTs keep CSRF protection. `api/results/` gains
+  `?q=` search and `page`/`per_page` pagination with metadata
+  (existing response keys preserved).
+- Notification outbox (recorded-only): report-ready email/SMS/
+  WhatsApp records rendered from real data, staff queue page, and
+  `list_notification_outbox` management command. Nothing is sent:
+  channels are `not_configured` unless the host sets
+  `EDUASSESS_NOTIFICATION_<CHANNEL>_CONFIGURED`, and even then rows
+  stay `pending` for the host's own sender.
+- `docs/guardian-access.md`; API docs updated for key auth and
+  pagination.
+
+### Changed
+- Version bumped to 0.6.0.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added

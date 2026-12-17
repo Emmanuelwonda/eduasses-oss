@@ -8,10 +8,13 @@ cannot drift between the CLI/core and the web layer.
 No student data ships with this app; every row is created by the host
 school through the admin, the CSV import view, or its own code.
 """
+from datetime import timezone as _dt_timezone
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 
 DEFAULT_TERM = "Term 1"
 DEFAULT_SESSION = ""  # e.g. "2026/2027"; blank = unspecified (pre-v0.3 rows)
@@ -479,3 +482,163 @@ class PromotionDecision(models.Model):
         period = f"{self.session} {self.term}".strip()
         state = "finalized" if self.finalized else "draft"
         return f"{self.student} promotion ({period}): {self.decision} ({state})"
+
+
+# ---------------------------------------------------------------------------
+# v0.6: guardian access links, API keys, notification outbox
+# ---------------------------------------------------------------------------
+
+def _as_utc_naive(value):
+    """Normalise a datetime for comparison (aware -> naive UTC)."""
+    if value is not None and value.tzinfo is not None:
+        return value.astimezone(_dt_timezone.utc).replace(tzinfo=None)
+    return value
+
+
+class GuardianAccessLink(models.Model):
+    """A revocable, expiring link letting a guardian view one report.
+
+    Only the SHA-256 hash of the raw token is stored (``token_hash``);
+    the raw token is shown once when the link is issued (see
+    ``services.issue_guardian_link``) and can never be recovered from
+    the database. A leaked database therefore leaks no usable links.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="guardian_links"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    label = models.CharField(
+        max_length=100, blank=True, default="",
+        help_text="Who this link was issued to, e.g. 'Mother'.",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_guardian_links",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_accessed_at = models.DateTimeField(null=True, blank=True)
+    access_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    @property
+    def is_active(self, now=None):
+        """True while unrevoked and unexpired."""
+        if self.revoked_at is not None:
+            return False
+        if self.expires_at is None:
+            return False
+        moment = _as_utc_naive(now or timezone.now())
+        return _as_utc_naive(self.expires_at) > moment
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        state = "active" if self.is_active else "inactive"
+        return f"Guardian link for {self.student} ({period}): {state}"
+
+
+class ApiKey(models.Model):
+    """An API key for programmatic access, stored only as a hash.
+
+    ``prefix`` (the first characters of the raw key) is kept so staff
+    can identify a key in lists/audit logs; it is far too short to
+    authenticate with. The raw key is shown once at creation (see
+    ``services.create_api_key``) and never stored or logged.
+    """
+
+    class Scope(models.TextChoices):
+        READ = "read", "Read only"
+        GENERATE = "generate", "Read and generate"
+
+    name = models.CharField(max_length=100)
+    prefix = models.CharField(max_length=16)
+    key_hash = models.CharField(max_length=64, unique=True)
+    scope = models.CharField(
+        max_length=20, choices=Scope.choices, default=Scope.READ
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_api_keys",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    @property
+    def is_active(self):
+        """True while the key has not been revoked."""
+        return self.revoked_at is None
+
+    def __str__(self):
+        state = "active" if self.is_active else "revoked"
+        return f"API key {self.name} ({self.prefix}..., {self.scope}, {state})"
+
+
+class NotificationOutbox(models.Model):
+    """A queued report notification. EduAssess itself never sends.
+
+    Rows are created by ``services.queue_report_notification`` with
+    status ``pending`` only when the school has marked the channel
+    configured (``EDUASSESS_NOTIFICATION_<CHANNEL>_CONFIGURED``);
+    otherwise ``not_configured``, honestly recording that no sender
+    is wired up. Delivery, if any, is the host school's own sender
+    reading this outbox (see the ``list_notification_outbox``
+    management command); ``sent``/``failed`` are recorded by that
+    sender or an operator, never claimed by EduAssess.
+    """
+
+    class Channel(models.TextChoices):
+        EMAIL = "email", "Email"
+        SMS = "sms", "SMS"
+        WHATSAPP = "whatsapp", "WhatsApp"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        NOT_CONFIGURED = "not_configured", "Not configured"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+
+    student = models.ForeignKey(
+        Student,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="notification_outbox",
+    )
+    channel = models.CharField(max_length=20, choices=Channel.choices)
+    recipient = models.CharField(max_length=254)
+    subject = models.CharField(max_length=200, blank=True, default="")
+    body = models.TextField()
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.NOT_CONFIGURED
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
+    detail = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_notification_outbox",
+    )
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "notification outbox entry"
+        verbose_name_plural = "notification outbox"
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return (
+            f"{self.channel} notification to {self.recipient or '(no recipient)'} "
+            f"({period}): {self.status}"
+        )
