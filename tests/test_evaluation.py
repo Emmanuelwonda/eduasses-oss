@@ -9,10 +9,10 @@ from eduassess.models import GradingConfig
 class EvaluationTests(unittest.TestCase):
     def test_synthetic_evaluation_passes(self):
         summary = run_evaluation()
-        self.assertEqual(summary["cases"], 20)
-        self.assertEqual(summary["passed"], 20)
+        self.assertEqual(summary["cases"], 24)
+        self.assertEqual(summary["passed"], 24)
         for name, score in summary["checks"].items():
-            self.assertEqual(score, "20/20", name)
+            self.assertEqual(score, "24/24", name)
         self.assertIn("synthetic", summary["dataset"])
         self.assertIn("not real-model quality", summary["dataset"])
 

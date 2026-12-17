@@ -75,6 +75,30 @@ decisions are included and labelled as such; only finalized
 decisions print on report cards. See
 [report-card-domains.md](report-card-domains.md).
 
+### `POST api/students/<pk>/generate-comment/`
+
+Generate a pending AI comment suggestion for one student. Form fields:
+`term`, `session`, optional `style`
+(`concise`/`detailed`/`encouraging`) and `language` (BCP-47 code;
+only English is tested). Success is `201` with the suggestion's
+provenance (`provider`, `prompt_version`, `style`, `language`,
+`usage` — token/cost values are `null` when the provider reported
+none). The suggestion is still `pending` and cannot print until a
+teacher approves it. AI failures return `503` with
+`{"error": ..., "code": ...}` where `code` is one of
+`not_configured`, `auth`, `rate_limit`, `timeout`,
+`invalid_response`, `monthly_cap_exceeded`. Invalid style/language
+returns `400`. CSRF applies, as with the HTML views.
+
+### `GET api/ai-usage/`
+
+This month's real-provider usage: `{"ai_usage": {"month", "calls",
+"monthly_cap", "remaining", "prompt_tokens", "completion_tokens",
+"total_tokens", "cost_usd", "prompt_version"}}`. Token/cost totals
+sum only provider-reported values and are `null` when nothing was
+reported. Mock suggestions never count. See
+[ai-provider-setup.md](ai-provider-setup.md).
+
 ## Trying it
 
 The demo project seeds synthetic data and mounts everything:

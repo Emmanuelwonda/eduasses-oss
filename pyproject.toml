@@ -4,11 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eduassess-oss"
-version = "0.4.0"
+version = "0.5.0"
 description = "Open-source AI assessment and gradebook toolkit with teacher-approved AI report comments"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
+authors = [{ name = "Emmanuel Innocent Chinedu" }]
+keywords = [
+    "education", "gradebook", "report-cards", "django", "ai",
+    "assessment", "west-africa", "schools",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 5",
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Education",
+]
 dependencies = []
 
 [project.optional-dependencies]
@@ -17,5 +35,14 @@ django = ["Django>=5.0,<6.0"]
 [project.scripts]
 eduassess = "eduassess.cli:main"
 
+[project.urls]
+Homepage = "https://github.com/Emmanuelwonda/eduasses-oss"
+Repository = "https://github.com/Emmanuelwonda/eduasses-oss"
+Issues = "https://github.com/Emmanuelwonda/eduasses-oss/issues"
+Changelog = "https://github.com/Emmanuelwonda/eduasses-oss/blob/main/CHANGELOG.md"
+
 [tool.setuptools.packages.find]
 include = ["eduassess*"]
+
+[tool.setuptools.package-data]
+eduassess_django = ["templates/eduassess_django/*.html"]

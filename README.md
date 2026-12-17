@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.4.0). It is built
+> **Honest status:** this is a new project (v0.5.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -31,6 +31,34 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v0.5
+
+- **AI provider hardening** — request timeout, bounded retries with
+  backoff (timeouts/429/5xx only), structured error codes
+  (`not_configured`, `auth`, `rate_limit`, `timeout`,
+  `invalid_response`, `monthly_cap_exceeded`) surfaced honestly in
+  the Django UI and as HTTP 503 JSON from the API. No stack traces,
+  no fake comments.
+- **Prompt versioning + provenance** — every suggestion records
+  `PROMPT_VERSION`, style (`concise`/`detailed`/`encouraging`) and
+  language (BCP-47 scaffold; only English is tested). Django
+  migration `0004` stores these plus provider-reported token/cost
+  usage — absent usage stays unknown, never estimated. Per-school
+  monthly call cap (`EDUASSESS_AI_MONTHLY_CALL_CAP`) and
+  `GET api/ai-usage/`. See
+  [docs/ai-provider-setup.md](docs/ai-provider-setup.md).
+- **Evaluation reporting** — `python3 -m eduassess eval --report
+  eval-report.md` writes a markdown report (per-check table, dataset
+  SHA-256, prompt version, provider label). Dataset grew to 24
+  synthetic cases including adversarial ones: prompt injection in a
+  subject name, unicode names/subjects, extreme scores. Mock
+  labelling preserved: this measures safeguards, not real-model
+  quality.
+- **Packaging/release readiness** — complete `pyproject.toml`
+  (classifiers, URLs, Django extra, template package data),
+  `MANIFEST.in`, and a maintainer
+  [releasing guide](docs/releasing.md). Not published to PyPI.
 
 ## What's in v0.4
 
@@ -140,11 +168,14 @@ rejection, and the audit trail are documented in
 ## Evaluation
 
 `python3 -m eduassess eval` runs the harness on an expanded set of
-synthetic students (20 cases as of v0.2, 20/20 checks passing on the mock provider; no real student data)
+synthetic students (24 cases as of v0.5, including adversarial
+prompt-injection/unicode/extreme-score cases; no real student data)
 with the mock provider. Rubric: structured-output validity, score
 accuracy, tone, no invented facts, no gendered language, no PII in
-payload, and bias invariance (same scores under a different name/ID/class
-must produce an identical payload).
+payload, bias invariance (same scores under a different name/ID/class
+must produce an identical payload), and no injection echo.
+`--report FILE.md` writes a markdown report with the dataset hash
+and prompt version.
 
 These numbers describe the mock provider and the safety checks — they are
 not a claim about any real model's quality. Run the harness against your
@@ -166,6 +197,11 @@ own provider before trusting it with real comments, and see
 - [Report-card domains](docs/report-card-domains.md) — attendance,
   affective/psychomotor ratings, remarks, promotion rules,
   transcripts, CSV dry run, role groups.
+- [AI provider setup](docs/ai-provider-setup.md) — env vars, error
+  codes, timeout/retries, monthly cap, usage/cost accounting,
+  privacy checklist.
+- [Releasing](docs/releasing.md) — maintainer checklist: verify,
+  build sdist/wheel, tag, GitHub release, PyPI when ready.
 
 ## Roadmap
 
@@ -181,7 +217,8 @@ own provider before trusting it with real comments, and see
 - [ ] Pilot feedback from teachers/schools trying it on synthetic or
       their own data, and fixes from that feedback
 - [ ] Verified, sourced grading presets (only with citations)
-- [ ] PyPI release
+- [x] Packaging metadata + maintainer releasing guide
+- [ ] PyPI release (maintainer decision; not yet published)
 - [ ] Localisation (i18n) of comment templates
 
 ## Contributing

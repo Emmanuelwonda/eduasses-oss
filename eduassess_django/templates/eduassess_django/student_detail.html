@@ -57,6 +57,11 @@
     <h3>{{ comment.get_status_display }} &middot; via {{ comment.provider }}
       &middot; {{ comment.created_at }}</h3>
     <p><strong>Suggestion:</strong> {{ comment.suggestion_text }}</p>
+    <p>
+      Prompt: {{ comment.prompt_version|default:"(pre-v0.5, unrecorded)" }}
+      &middot; Style: {{ comment.style }} &middot; Language: {{ comment.language }}
+      &middot; Tokens: {{ comment.total_tokens|default:"unknown (provider reported none)" }}
+    </p>
     {% if comment.approved_text %}
       <p><strong>Approved text:</strong> {{ comment.approved_text }}</p>
     {% endif %}

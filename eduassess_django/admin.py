@@ -49,16 +49,21 @@ class ScoreAdmin(admin.ModelAdmin):
 @admin.register(CommentApproval)
 class CommentApprovalAdmin(admin.ModelAdmin):
     list_display = (
-        "student", "session", "term", "status", "provider", "teacher",
-        "created_at", "decided_at",
+        "student", "session", "term", "status", "provider",
+        "prompt_version", "style", "language", "total_tokens",
+        "teacher", "created_at", "decided_at",
     )
-    list_filter = ("status", "provider", "session", "term")
+    list_filter = ("status", "provider", "style", "language", "session", "term")
     search_fields = (
         "student__student_id", "student__full_name",
         "suggestion_text", "approved_text", "session", "term",
     )
     autocomplete_fields = ("student", "teacher")
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = (
+        "prompt_version", "style", "language", "prompt_tokens",
+        "completion_tokens", "total_tokens", "cost_usd",
+        "created_at", "updated_at",
+    )
     ordering = ("-created_at",)
 
 

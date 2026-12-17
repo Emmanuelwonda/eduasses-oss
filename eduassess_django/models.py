@@ -177,6 +177,20 @@ class CommentApproval(models.Model):
     )
     # Provider label only (e.g. "mock"); never an API key.
     provider = models.CharField(max_length=100, default="mock")
+    # v0.5 AI provenance: which prompt/style/language produced this
+    # suggestion, and usage exactly as the provider reported it.
+    # Null usage means the provider reported none (unknown) -- token
+    # counts and cost are never estimated or invented.
+    prompt_version = models.CharField(max_length=100, blank=True, default="")
+    style = models.CharField(max_length=20, default="encouraging")
+    language = models.CharField(max_length=20, default="en")
+    prompt_tokens = models.PositiveIntegerField(null=True, blank=True)
+    completion_tokens = models.PositiveIntegerField(null=True, blank=True)
+    total_tokens = models.PositiveIntegerField(null=True, blank=True)
+    cost_usd = models.FloatField(
+        null=True, blank=True,
+        help_text="Only when the provider itself reports a cost.",
+    )
     teacher = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -203,6 +217,16 @@ class CommentApproval(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+    @property
+    def usage(self):
+        """Provider-reported usage dict; values are None when unknown."""
+        return {
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": self.cost_usd,
+        }
 
     @property
     def is_printable(self):

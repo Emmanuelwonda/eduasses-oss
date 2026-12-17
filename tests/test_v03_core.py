@@ -448,7 +448,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Broadsheet CSV rows (synthetic)", out)
         code, out = self.run_cli(["eval"])
         self.assertEqual(code, 0)
-        self.assertIn("Cases passed: 20/20", out)
+        self.assertIn("Cases passed: 24/24", out)
 
 
 if __name__ == "__main__":

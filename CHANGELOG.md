@@ -5,6 +5,52 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
+### Added
+- AI provider hardening (`eduassess.ai`): configurable timeout
+  (`EDUASSESS_AI_TIMEOUT`) and bounded retries with exponential
+  backoff (`EDUASSESS_AI_MAX_RETRIES`; timeouts, HTTP 429 and 5xx
+  only — auth and malformed responses are not retried). Structured
+  errors with stable codes: `not_configured`, `auth`, `rate_limit`,
+  `timeout`, `invalid_response`, `monthly_cap_exceeded`. Error
+  messages never include the provider response body or API key.
+- Prompt versioning (`PROMPT_VERSION =
+  "eduassess-report-comment/v2"`) recorded in core audit records and
+  evaluation reports. Comment style options
+  (`concise`/`detailed`/`encouraging`, validated) and a language
+  parameter (BCP-47 scaffold; only English is tested — other codes
+  are passed to the provider, output untested, teacher gate applies).
+- Token/cost accounting from provider-reported usage only; absent
+  usage is unknown (`None`), never estimated. Per-school monthly
+  call cap helper (`MonthlyCallCap`, `check_monthly_cap`).
+- Evaluation: markdown report generator (`eval --report FILE.md`)
+  with per-check table, dataset SHA-256, prompt version and provider
+  label; adversarial synthetic cases added (prompt injection in a
+  subject name, unicode names/subjects, extreme scores, long
+  punctuated subject names) plus a `no_injection_echo` check.
+  Dataset is now 24 synthetic cases; mock labelling preserved.
+- Django migration `0004_ai_provenance`: `prompt_version`, `style`,
+  `language`, and provider-reported usage fields on
+  `CommentApproval` (admin shows them read-only). Settings:
+  `EDUASSESS_AI_STYLE`, `EDUASSESS_AI_LANGUAGE`,
+  `EDUASSESS_AI_TIMEOUT`, `EDUASSESS_AI_MAX_RETRIES`,
+  `EDUASSESS_AI_MONTHLY_CALL_CAP`. New staff API:
+  `POST api/students/<pk>/generate-comment/` (201 pending suggestion,
+  or 503 with reason code) and `GET api/ai-usage/`. HTML generate
+  errors now show the reason code.
+- Packaging: complete `pyproject.toml` (classifiers, keywords,
+  project URLs, Django extra, template package data), `MANIFEST.in`,
+  `docs/ai-provider-setup.md`, `docs/releasing.md`. Distribution
+  artifacts are built locally for verification only and are not
+  committed; nothing was published to PyPI.
+
+### Changed
+- Mock provider no longer echoes instruction-like or digit-bearing
+  subject names in the comment body (exact names remain in the
+  structured `strengths` list where validation checks them).
+- Version bumped to 0.5.0.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

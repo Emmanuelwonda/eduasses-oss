@@ -23,6 +23,12 @@ urlpatterns = [
     path("api/broadsheet/", views.api_broadsheet, name="api_broadsheet"),
     path("api/analytics/", views.api_analytics, name="api_analytics"),
     path("api/promotions/", views.api_promotions, name="api_promotions"),
+    path("api/ai-usage/", views.api_ai_usage, name="api_ai_usage"),
+    path(
+        "api/students/<int:pk>/generate-comment/",
+        views.api_generate_comment,
+        name="api_generate_comment",
+    ),
     path("api/transcript/<int:pk>/", views.api_transcript, name="api_transcript"),
     path("students/<int:pk>/", views.student_detail, name="student_detail"),
     path(

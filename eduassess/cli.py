@@ -10,7 +10,10 @@ from .ai import AuditRecord, CommentWorkflow, MockProvider
 from .broadsheet import export_broadsheet_csv, subject_analytics
 from .bulk import BulkEntry, build_bulk_report_zip
 from .csv_io import export_results_csv, import_students_csv, validate_students_csv
-from .evaluation import format_summary, run_evaluation, synthetic_students
+from .evaluation import (
+    format_summary, render_markdown_report, run_evaluation,
+    synthetic_students,
+)
 from .gradebook import StudentResult, class_summary, rank_students
 from .models import GradingConfig, Student
 from .pdf_report import render_report_card_pdf
@@ -221,6 +224,10 @@ def main(argv: list[str] | None = None) -> int:
     eval_parser = subparsers.add_parser("eval", help="synthetic/mock evaluation")
     eval_parser.add_argument("--json", action="store_true",
                              help="print JSON summary")
+    eval_parser.add_argument(
+        "--report", default=None, metavar="FILE.md",
+        help="also write a markdown evaluation report (per-check "
+             "table, dataset hash, prompt version, provider label)")
 
     for name, help_text in (
         ("broadsheet", "print broadsheet CSV for a students CSV"),
@@ -259,6 +266,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "eval":
         summary = run_evaluation()
         print(json.dumps(summary, indent=2) if args.json else format_summary(summary))
+        if args.report:
+            Path(args.report).write_text(
+                render_markdown_report(summary), encoding="utf-8")
+            print(f"Wrote markdown evaluation report to {args.report}")
         return 0 if summary["passed"] == summary["cases"] else 1
     elif args.command == "broadsheet":
         print(export_broadsheet_csv(_load_results(args.input, args.term)),

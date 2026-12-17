@@ -1,8 +1,11 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
-from .ai import CommentWorkflow, MockProvider, OpenAICompatibleProvider
+from .ai import (
+    PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
+    MonthlyCallCap, OpenAICompatibleProvider, ProviderUsage,
+)
 from .broadsheet import (
     broadsheet,
     export_broadsheet_csv,
@@ -21,7 +24,9 @@ from .pdf_report import render_report_card_pdf
 from .models import EXAMPLE_BANDS, GradeBand, GradingConfig, Student, SubjectScore
 
 __all__ = [
-    "__version__", "CommentWorkflow", "MockProvider", "OpenAICompatibleProvider",
+    "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
+    "MockProvider", "MonthlyCallCap", "OpenAICompatibleProvider",
+    "ProviderUsage",
     "broadsheet", "export_broadsheet_csv", "render_broadsheet_html",
     "student_progress", "subject_analytics",
     "BulkEntry", "build_bulk_report_zip",

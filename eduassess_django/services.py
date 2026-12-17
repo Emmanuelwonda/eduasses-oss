@@ -21,13 +21,22 @@ import os
 from typing import Iterable, Mapping, Optional
 
 from eduassess.ai import (
+    DEFAULT_LANGUAGE,
+    DEFAULT_STYLE,
     ENV_API_KEY,
+    ENV_BASE_URL,
+    ENV_MODEL,
+    PROMPT_VERSION,
+    AIError,
     CommentSuggestion,
     CommentWorkflow,
     MockProvider,
+    MonthlyCallCap,
     OpenAICompatibleProvider,
     build_provider_payload,
+    complete_with_usage,
     parse_and_validate,
+    validate_comment_options,
 )
 from eduassess.gradebook import StudentResult, class_summary, rank_students, student_result
 from eduassess.models import GradingConfig
@@ -176,31 +185,135 @@ def get_subject_analytics(results, config: Optional[GradingConfig] = None,
     return subject_analytics(list(results), config=config, pass_mark=pass_mark)
 
 
+def ai_comment_options(style=None, language=None) -> tuple:
+    """Validated (style, language) from arguments or Django settings.
+
+    Settings: ``EDUASSESS_AI_STYLE`` (concise/detailed/encouraging)
+    and ``EDUASSESS_AI_LANGUAGE`` (BCP-47 code, default ``en``; other
+    languages are a scaffold -- untested output, teacher gate applies).
+    Invalid values raise ``ValueError`` so misconfiguration is loud.
+    """
+    if style is None:
+        style = _setting("EDUASSESS_AI_STYLE", DEFAULT_STYLE)
+    if language is None:
+        language = _setting("EDUASSESS_AI_LANGUAGE", DEFAULT_LANGUAGE)
+    return validate_comment_options(style, language)
+
+
+def ai_monthly_call_cap_limit():
+    """Configured per-school monthly real-provider call cap, or None.
+
+    Setting ``EDUASSESS_AI_MONTHLY_CALL_CAP`` (positive int). Mock
+    calls never count against it: the cap exists to bound real
+    provider spend, and mock suggestions are labelled as mock.
+    """
+    limit = _setting("EDUASSESS_AI_MONTHLY_CALL_CAP", None)
+    if limit is None:
+        return None
+    limit = int(limit)
+    if limit < 0:
+        raise ValueError("EDUASSESS_AI_MONTHLY_CALL_CAP must not be negative")
+    return limit
+
+
 def provider_from_environment(env: Optional[Mapping] = None):
     """Return ``(provider, provider_label)`` for the current environment.
 
     A real OpenAI-compatible provider is used only when the core's API
-    key environment variable is set (the core reads the key itself);
-    otherwise the deterministic mock provider is returned and labelled
-    honestly as ``"mock"``.
+    key environment variable is set; otherwise the deterministic mock
+    provider is returned and labelled honestly as ``"mock"``. Timeout
+    and retry settings come from ``EDUASSESS_AI_TIMEOUT`` /
+    ``EDUASSESS_AI_MAX_RETRIES`` Django settings when set, else the
+    core environment variables/defaults.
     """
     environ = os.environ if env is None else env
     if environ.get(ENV_API_KEY):
-        return OpenAICompatibleProvider(), "openai-compatible"
+        kwargs = {}
+        timeout = _setting("EDUASSESS_AI_TIMEOUT", None)
+        if timeout is not None:
+            kwargs["timeout"] = float(timeout)
+        max_retries = _setting("EDUASSESS_AI_MAX_RETRIES", None)
+        if max_retries is not None:
+            kwargs["max_retries"] = int(max_retries)
+        provider = OpenAICompatibleProvider(
+            api_key=environ.get(ENV_API_KEY),
+            base_url=environ.get(ENV_BASE_URL),
+            model=environ.get(ENV_MODEL),
+            **kwargs,
+        )
+        return provider, "openai-compatible"
     return MockProvider(), "mock"
 
 
-def generate_suggestion(result: StudentResult, provider=None) -> CommentSuggestion:
+def generate_suggestion(result: StudentResult, provider=None,
+                        style=None, language=None) -> CommentSuggestion:
     """Ask a provider for a comment and validate it via the core.
 
     The payload built by the core contains subject totals/grades and
     the average only -- no name, ID or class. Invalid or
-    score-inventing output raises ``eduassess.ai.InvalidAIOutput``.
+    score-inventing output raises ``eduassess.ai.InvalidAIOutput``;
+    provider failures raise structured ``eduassess.ai.AIError``
+    subclasses with a UI-safe ``code``. Provider-reported usage (when
+    any) rides along on the suggestion; absent usage stays unknown.
     """
+    style, language = ai_comment_options(style, language)
     if provider is None:
         provider, _label = provider_from_environment()
-    payload = build_provider_payload(result)
-    return parse_and_validate(provider.complete(payload), result)
+    payload = build_provider_payload(result, style=style, language=language)
+    outcome = complete_with_usage(provider, payload)
+    return parse_and_validate(
+        outcome.text, result, style=style, language=language,
+        usage=outcome.usage,
+    )
+
+
+def ai_calls_this_month(now=None) -> int:
+    """Real-provider comment generations recorded this calendar month."""
+    from django.utils import timezone
+
+    from .models import CommentApproval
+
+    now = now or timezone.now()
+    return CommentApproval.objects.filter(
+        created_at__year=now.year, created_at__month=now.month,
+    ).exclude(provider="mock").count()
+
+
+def ai_usage_summary(now=None) -> dict:
+    """This month's AI usage: calls, cap, and reported tokens/cost.
+
+    Token/cost totals sum only values providers actually reported;
+    when nothing was reported they are ``None`` (unknown), never 0
+    dressed up as a measurement.
+    """
+    from django.db.models import Sum
+    from django.utils import timezone
+
+    from .models import CommentApproval
+
+    now = now or timezone.now()
+    rows = CommentApproval.objects.filter(
+        created_at__year=now.year, created_at__month=now.month,
+    ).exclude(provider="mock")
+    totals = rows.aggregate(
+        prompt_tokens=Sum("prompt_tokens"),
+        completion_tokens=Sum("completion_tokens"),
+        total_tokens=Sum("total_tokens"),
+        cost_usd=Sum("cost_usd"),
+    )
+    limit = ai_monthly_call_cap_limit()
+    used = rows.count()
+    return {
+        "month": f"{now.year:04d}-{now.month:02d}",
+        "calls": used,
+        "monthly_cap": limit,
+        "remaining": (max(limit - used, 0) if limit is not None else None),
+        "prompt_tokens": totals["prompt_tokens"],
+        "completion_tokens": totals["completion_tokens"],
+        "total_tokens": totals["total_tokens"],
+        "cost_usd": totals["cost_usd"],
+        "prompt_version": PROMPT_VERSION,
+    }
 
 
 def decide_comment(action: str, suggestion_text: str,
@@ -387,7 +500,8 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
 def create_comment_suggestion(db_student, term: Optional[str] = None,
                               actor=None, provider=None,
                               config: Optional[GradingConfig] = None,
-                              session: Optional[str] = ""):
+                              session: Optional[str] = "",
+                              style=None, language=None):
     """Generate an AI suggestion and store it as ``pending``.
 
     Uses the mock provider unless a real provider is configured via
@@ -402,8 +516,18 @@ def create_comment_suggestion(db_student, term: Optional[str] = None,
     if provider is None:
         provider, label = provider_from_environment()
     else:
-        label = "mock" if isinstance(provider, MockProvider) else type(provider).__name__
-    suggestion = generate_suggestion(result, provider)
+        label = "mock" if type(provider) is MockProvider else type(provider).__name__
+    style, language = ai_comment_options(style, language)
+    if label != "mock":
+        # Bound real provider spend; raises AIMonthlyCapExceeded
+        # (code monthly_cap_exceeded) before any provider call.
+        MonthlyCallCap(
+            limit=ai_monthly_call_cap_limit(), used=ai_calls_this_month()
+        ).check()
+    suggestion = generate_suggestion(
+        result, provider, style=style, language=language
+    )
+    usage = suggestion.usage
     approval = CommentApproval.objects.create(
         student=db_student,
         term=term,
@@ -411,14 +535,29 @@ def create_comment_suggestion(db_student, term: Optional[str] = None,
         suggestion_text=suggestion.comment,
         status=CommentApproval.Status.PENDING,
         provider=label,
+        prompt_version=suggestion.prompt_version,
+        style=suggestion.style,
+        language=suggestion.language,
+        prompt_tokens=usage.prompt_tokens if usage else None,
+        completion_tokens=usage.completion_tokens if usage else None,
+        total_tokens=usage.total_tokens if usage else None,
+        cost_usd=usage.cost_usd if usage else None,
         generated_by=actor if getattr(actor, "pk", None) else None,
+    )
+    usage_note = (
+        f"usage total_tokens={usage.total_tokens} cost_usd={usage.cost_usd}"
+        if usage else "usage unknown (provider reported none)"
     )
     _write_audit(
         "comment_suggested",
         actor=actor,
         student=db_student,
         comment_approval=approval,
-        detail=f"Provider: {label}. Awaiting teacher decision.",
+        detail=(
+            f"Provider: {label}. Prompt: {suggestion.prompt_version}. "
+            f"Style: {suggestion.style}. Language: {suggestion.language}. "
+            f"{usage_note}. Awaiting teacher decision."
+        ),
     )
     return approval
 

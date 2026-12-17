@@ -21,7 +21,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from eduassess.ai import AINotConfigured, InvalidAIOutput
+from eduassess.ai import AIError
 from eduassess.csv_io import import_students_csv
 from eduassess.report import render_report_card_html
 
@@ -195,17 +195,27 @@ def generate_comment(request, pk):
     """Generate a pending AI comment suggestion for a student."""
     student = get_object_or_404(Student, pk=pk)
     form = GenerateCommentForm(request.POST)
+    style = language = None
     if form.is_valid():
         term = form.cleaned_data["term"]
         session = form.cleaned_data.get("session", "")
+        style = form.cleaned_data.get("style") or None
+        language = form.cleaned_data.get("language") or None
     else:
         term = _term_from(request, "POST")
         session = _session_from(request, "POST")
     try:
         approval = services.create_comment_suggestion(
-            student, term=term, actor=request.user, session=session
+            student, term=term, actor=request.user, session=session,
+            style=style, language=language,
         )
-    except (AINotConfigured, InvalidAIOutput, ValueError) as exc:
+    except AIError as exc:
+        # Honest reason code, no stack trace, no fake comment.
+        messages.error(
+            request,
+            f"Could not generate a comment [{exc.code}]: {exc}",
+        )
+    except ValueError as exc:
         messages.error(request, f"Could not generate a comment: {exc}")
     else:
         messages.success(
@@ -721,3 +731,57 @@ def api_promotions(request):
             term, session=session, school_class_id=class_id
         ),
     })
+
+
+@api_staff_required
+@require_POST
+def api_generate_comment(request, pk):
+    """POST api/students/<pk>/generate-comment/ -- pending suggestion JSON.
+
+    AI failures return HTTP 503 with a stable reason ``code``
+    (not_configured/auth/rate_limit/timeout/invalid_response/
+    monthly_cap_exceeded) and no stack trace. Success is 201 with the
+    pending suggestion's provenance; it still needs teacher approval
+    before it can print.
+    """
+    student = get_object_or_404(Student, pk=pk)
+    term = _term_from(request, "POST")
+    session = _session_from(request, "POST")
+    style = (request.POST.get("style") or "").strip() or None
+    language = (request.POST.get("language") or "").strip() or None
+    try:
+        approval = services.create_comment_suggestion(
+            student, term=term, actor=request.user, session=session,
+            style=style, language=language,
+        )
+    except AIError as exc:
+        return JsonResponse(
+            {"error": str(exc), "code": exc.code}, status=503
+        )
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc), "code": "invalid_request"},
+                            status=400)
+    return JsonResponse({
+        "id": approval.pk,
+        "student_id": student.student_id,
+        "term": approval.term,
+        "session": approval.session,
+        "status": approval.status,
+        "provider": approval.provider,
+        "prompt_version": approval.prompt_version,
+        "style": approval.style,
+        "language": approval.language,
+        "usage": approval.usage,
+        "suggestion_text": approval.suggestion_text,
+    }, status=201)
+
+
+@api_staff_required
+def api_ai_usage(request):
+    """GET api/ai-usage/ -- this month's calls/cap/reported usage JSON."""
+    try:
+        summary = services.ai_usage_summary()
+    except ValueError as exc:
+        return JsonResponse({"error": str(exc), "code": "invalid_request"},
+                            status=400)
+    return JsonResponse({"ai_usage": summary})

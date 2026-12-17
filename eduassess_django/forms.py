@@ -55,6 +55,16 @@ class GenerateCommentForm(forms.Form):
 
     term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
     session = forms.CharField(label="Session", max_length=20, required=False, initial="")
+    style = forms.ChoiceField(
+        label="Comment style", required=False,
+        choices=[("", "School default"), ("concise", "Concise"),
+                 ("detailed", "Detailed"), ("encouraging", "Encouraging")],
+    )
+    language = forms.CharField(
+        label="Language code", max_length=20, required=False, initial="",
+        help_text="BCP-47 code, e.g. en. Blank = school default. "
+                  "Non-English output is untested; teacher review applies.",
+    )
 
     def clean_term(self):
         return services.normalise_term(self.cleaned_data["term"])
