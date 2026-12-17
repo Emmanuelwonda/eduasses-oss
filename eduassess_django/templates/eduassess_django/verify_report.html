@@ -1,0 +1,26 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Verify a report card - EduAssess{% endblock %}
+{% block content %}
+<h1>Verify a report card</h1>
+<p>
+  Enter the student ID, term/session and the verification code
+  printed on the report card. The answer is match or no match only;
+  the code is never stored.
+</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Verify</button>
+</form>
+
+{% if match is not None %}
+<h2>Result</h2>
+<p>
+  Student {{ searched.student_id }} &middot;
+  {% if searched.session %}{{ searched.session }} &middot; {% endif %}{{ searched.term }}:
+  {% if match %}<strong>Match</strong> &mdash; the code matches this student's report for the period.
+  {% else %}<strong>No match</strong> &mdash; the code does not match. Check the student ID, term, session and code exactly as printed.
+  {% endif %}
+</p>
+{% endif %}
+{% endblock %}

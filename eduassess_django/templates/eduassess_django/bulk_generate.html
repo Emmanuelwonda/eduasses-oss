@@ -1,0 +1,54 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Bulk comment generation - EduAssess{% endblock %}
+{% block content %}
+<h1>Bulk comment generation</h1>
+<p>
+  Generate pending comment suggestions for a whole class. Only active
+  students with scores in the period and no pending, approved or
+  edited comment for it are generated for, so re-running is safe.
+  Nothing is ever auto-approved: every suggestion stays pending
+  until a teacher reviews it. A dry run counts only and writes
+  nothing. Template source needs no AI provider.
+</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Generate</button>
+</form>
+
+{% if report %}
+<h2>Report: {{ report.class_name }} &middot; {% if report.session %}{{ report.session }} &middot; {% endif %}{{ report.term }} ({{ report.source }}{% if report.dry_run %}, dry run{% endif %})</h2>
+<p>
+  Eligible: {{ report.counts.eligible }} &middot;
+  {% if report.dry_run %}Would generate: {{ report.counts.would_generate }}{% else %}Generated: {{ report.counts.generated }}{% endif %} &middot;
+  Skipped: {{ report.counts.skipped }} &middot;
+  Failed: {{ report.counts.failed }}
+</p>
+{% if report.generated %}
+<h3>Generated (pending approval)</h3>
+<ul>{% for student_id in report.generated %}<li>{{ student_id }}</li>{% endfor %}</ul>
+{% endif %}
+{% if report.would_generate %}
+<h3>Would generate</h3>
+<ul>{% for student_id in report.would_generate %}<li>{{ student_id }}</li>{% endfor %}</ul>
+{% endif %}
+{% if report.skipped %}
+<h3>Skipped</h3>
+<table>
+  <tr><th>Student ID</th><th>Reason</th></tr>
+  {% for row in report.skipped %}
+  <tr><td>{{ row.student_id }}</td><td>{{ row.reason }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% if report.failed %}
+<h3>Failed</h3>
+<table>
+  <tr><th>Student ID</th><th>Error</th></tr>
+  {% for row in report.failed %}
+  <tr><td>{{ row.student_id }}</td><td>{% if row.code %}[{{ row.code }}] {% endif %}{{ row.error }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endif %}
+{% endblock %}

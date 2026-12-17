@@ -47,6 +47,11 @@
   <h2>{% trans "Teacher's comment" %}</h2>
   <p>{{ approved_text }}</p>
 
+  {% if verification_code %}
+  <p>{% trans "Verification code" %}: <strong>{{ verification_code }}</strong><br>
+  {% trans "The school can check this code against its records to confirm this report." %}</p>
+  {% endif %}
+
   {% if extras.attendance and layout.show_attendance != False %}
   <h2>{% trans "Attendance" %}</h2>
   <p>{% trans "Present" %}: {{ extras.attendance.days_present }} &middot;

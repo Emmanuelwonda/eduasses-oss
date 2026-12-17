@@ -4,7 +4,8 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.0.0 is a **code/API stability** release
+> **Honest status:** v1.1.0 builds additively on the v1.0.0
+> **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
 > production validation. The project is built and tested with
@@ -37,6 +38,28 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.1.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Teacher assignment scoping (opt-in)** — `TeacherAssignment`
+  rows (user + class + optional subject); with
+  `EDUASSESS_ENFORCE_TEACHER_SCOPE` on, non-exempt staff only
+  see/edit assigned classes/subjects across results, grid, import,
+  reports and generation. Default off = v1.0 behaviour.
+- **Bulk comment generation** — class + term drafts for students
+  missing one, idempotent, dry-run counts, monthly cap and rate
+  limit respected, per-student report. Never auto-approved.
+- **Template comments (no AI)** — deterministic, clearly labelled
+  `Template-generated comment (not AI)` drafts from real scores,
+  school-editable safe-placeholder templates, same approval gate.
+  Works with no AI provider configured.
+- **Report verification codes** — `EA-XXXX-XXXX-XXXX` checksum
+  (HMAC-secreted in Django) printed on HTML/PDF/bulk/guardian
+  reports, with staff verify page/API returning match/no-match only.
+- Details: [docs/teacher-scope-bulk-verification.md](docs/teacher-scope-bulk-verification.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.0.0
 
@@ -309,7 +332,9 @@ questions, honestly answered: [FAQ.md](FAQ.md). Runnable examples:
 [examples/README.md](examples/README.md).
 
 - [API stability](docs/api-stability.md) — what v1.0.0 promises
-  about the public code/API surface.
+  about the public code/API surface, plus v1.1.0 additions.
+- [Teacher scope, bulk & verification](docs/teacher-scope-bulk-verification.md)
+  — opt-in teacher scoping, bulk/template comments, report codes.
 - [Release notes for v1.0.0](docs/release-notes-1.0.0.md) — what
   the stability release contains and what remains post-1.0.
 - [Quickstart](docs/quickstart.md) — install, demo/eval, CSV format,
@@ -364,6 +389,7 @@ questions, honestly answered: [FAQ.md](FAQ.md). Runnable examples:
 - [ ] Localisation (i18n) of comment templates
 - [x] v1.0.0 code/API stability release (validation items above
       remain post-1.0; see [ROADMAP.md](ROADMAP.md))
+- [x] v1.1.0 teacher scoping, bulk/template comments, verification codes
 
 ## Contributing
 

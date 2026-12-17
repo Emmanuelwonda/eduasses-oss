@@ -5,6 +5,51 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface. Still synthetic data only, mock AI provider by default, no
+live school users or pilot, and no real-provider evaluation yet
+(issue #4). See docs/teacher-scope-bulk-verification.md.
+
+### Added
+- Teacher assignment scoping: `TeacherAssignment` model (user +
+  class + optional subject, migration `0009`), admin registration,
+  backup/restore section (additive; old backups restore unchanged).
+  Opt-in `EDUASSESS_ENFORCE_TEACHER_SCOPE` (default off = v1.0
+  behaviour); when on, non-exempt staff (superusers/approvers
+  exempt) are filtered/403'd to assigned classes/subjects across
+  results, broadsheet, analytics, score grid, CSV/XLSX import
+  (validate-before-write, imports nothing on rejection), reports,
+  transcripts, generation and guardian links. API-key-only requests
+  are not teacher-scoped.
+- Bulk comment generation for a class + term/session (UI
+  `bulk-generate/`, API `POST api/bulk-generate-comments/`,
+  `bulk_generate_comments` management command with `--dry-run`):
+  eligible = active, has scores, no pending/approved/edited comment;
+  idempotent re-runs skip with reasons; monthly cap/rate limit
+  respected; per-student generated/skipped/failed report; drafts
+  are pending only, never auto-approved.
+- No-AI template comments: core `eduassess.comment_templates`
+  (deterministic band/strength/weakness wording, school-editable
+  safe-placeholder templates, labelled "Template-generated comment
+  (not AI)"), `source=template` on single/bulk/API generation,
+  `provider="template"` provenance, `EDUASSESS_COMMENT_TEMPLATES`
+  setting. Works with no AI configured; excluded from AI cap/usage.
+- Report verification codes: core `eduassess.verification`
+  (`EA-XXXX-XXXX-XXXX`, checksum over student ID/term/session/
+  scores, no PII; HMAC when secreted), printed on HTML/PDF/bulk
+  ZIP/guardian reports, staff `verify-report/` page and
+  `POST api/verify-report/` returning match/no-match only
+  (rate-limited, audited without the code). Renderers accept
+  `verification_code=` (`False`/`""` reproduces pre-1.1 output).
+- Nine new `eduassess.__all__` exports (template + verification
+  names); `docs/teacher-scope-bulk-verification.md`.
+
+### Changed
+- Version 1.1.0 (single-sourced as before). `SECURITY.md` supported
+  line is now latest 1.1.x.
+
 ## [1.0.0] - 2026-12-17
 
 Stable code/API release. v1.0.0 freezes the public surface built

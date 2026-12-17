@@ -10,6 +10,7 @@ from .branding import (
 )
 from .domains import DOMAINS, ReportCardExtras
 from .gradebook import StudentResult
+from .verification import _resolve_printed_code
 
 _COMPACT_CSS = (
     "\nbody.compact{margin:1rem;font-size:.9rem}"
@@ -72,7 +73,8 @@ def render_report_card_html(result: StudentResult, workflow: CommentWorkflow | N
                             school_name: str = "School",
                             extras: ReportCardExtras | None = None,
                             branding: SchoolBranding | dict | None = None,
-                            layout: ReportLayout | dict | None = None) -> str:
+                            layout: ReportLayout | dict | None = None,
+                            verification_code: str | bool | None = None) -> str:
     """Render one student's report card as print-ready HTML.
 
     ``branding`` (a :class:`~eduassess.branding.SchoolBranding` or a
@@ -81,8 +83,17 @@ def render_report_card_html(result: StudentResult, workflow: CommentWorkflow | N
     precedence over ``school_name``. ``layout`` (a
     :class:`~eduassess.branding.ReportLayout` or dict) gates the
     domains/attendance/remarks/promotion/position sections, selects
-    the compact spacing, and adds an escaped footer. With both omitted
-    the output is exactly the historical unbranded card.
+    the compact spacing, and adds an escaped footer.
+
+    ``verification_code`` controls the printed verification line (see
+    :mod:`eduassess.verification`): ``None`` (the default)
+    auto-computes the unsecreted code for this result and prints
+    ``Verification code: EA-...``; an explicit string is printed as
+    given (escaped) -- use that for a secreted code minted with
+    ``verification_code_for_result(..., secret=...)``; ``False`` or
+    ``""`` disables the line. With ``verification_code=""`` and no
+    branding/layout the output is exactly the historical unbranded
+    card.
     """
     branding = coerce_branding(branding)
     layout_obj = coerce_layout(layout)
@@ -113,6 +124,11 @@ def render_report_card_html(result: StudentResult, workflow: CommentWorkflow | N
         f"\n<footer><p>{html.escape(effective_layout.footer_text)}</p></footer>"
         if effective_layout.footer_text else ""
     )
+    printed_code = _resolve_printed_code(result, verification_code)
+    verification_html = (
+        f"\n<p>Verification code: {html.escape(printed_code)}</p>"
+        if printed_code else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Report card - {html.escape(result.name)}</title>
@@ -124,7 +140,7 @@ td,th{{border:1px solid #999;padding:.4rem .8rem}}{style_extra}</style></head>
 <table><tr><th>Subject</th><th>Total</th><th>Grade</th></tr>
 {rows}</table>
 {comment_html}
-{_extras_html(extras, effective_layout)}{footer_html}
+{_extras_html(extras, effective_layout)}{verification_html}{footer_html}
 </body></html>"""
 
 

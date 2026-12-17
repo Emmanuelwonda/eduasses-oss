@@ -26,6 +26,7 @@ from .security import (
     DEFAULT_MAX_BULK_TOTAL_BYTES,
     safe_filename,
 )
+from .verification import _secret_bytes, verification_code_for_result
 
 _MAX_FILENAME_LENGTH = 120
 
@@ -37,7 +38,12 @@ class BulkEntry:
     ``scores`` is the optional original ``SubjectScore`` sequence used
     to fill the PDF's CA/exam columns (see ``render_report_card_pdf``).
     ``branding``/``layout`` optionally override the zip-level values
-    for this one entry.
+    for this one entry. ``verification_code`` is this entry's printed
+    verification line: ``None`` (the default) lets the zip decide --
+    the unsecreted auto-computed code, or a secreted code when
+    ``build_bulk_report_zip`` is given ``verification_secret``; an
+    explicit string always wins over the zip-level secret; ``False``
+    or ``""`` prints no verification line for this entry.
     """
 
     result: StudentResult
@@ -46,6 +52,7 @@ class BulkEntry:
     extras: ReportCardExtras | None = None
     branding: SchoolBranding | dict | None = None
     layout: ReportLayout | dict | None = None
+    verification_code: str | bool | None = None
 
 
 def _sanitize_filename(student_id: str) -> str:
@@ -101,6 +108,7 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
                           max_pdfs: int | None = DEFAULT_MAX_BULK_PDFS,
                           max_total_bytes: int | None
                           = DEFAULT_MAX_BULK_TOTAL_BYTES,
+                          verification_secret: str | bytes | None = None,
                           ) -> tuple[bytes, dict]:
     """Build a ZIP of approved report-card PDFs plus ``manifest.json``.
 
@@ -115,6 +123,16 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
     per-entry value on :class:`BulkEntry` wins); the manifest shape is
     unchanged.
 
+    Every PDF carries a verification line (see
+    :mod:`eduassess.verification`): by default the unsecreted
+    auto-computed code, or -- when ``verification_secret`` (a
+    non-empty ``str``/``bytes`` kept private by the school) is given
+    -- a secreted HMAC code bound to the printed term. A per-entry
+    ``BulkEntry.verification_code`` wins over the secret: an explicit
+    string is printed as given and ``False``/``""`` prints no line
+    for that entry. The secret itself is never written into the ZIP
+    or the manifest, whose shape is unchanged.
+
     Resource guards: at most ``max_pdfs`` approved PDFs (skipped
     entries do not count) totalling at most ``max_total_bytes``
     uncompressed PDF bytes. Exceeding either raises ``ValueError``
@@ -124,6 +142,10 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
     """
     _validate_bulk_limit(max_pdfs, "max_pdfs")
     _validate_bulk_limit(max_total_bytes, "max_total_bytes")
+    # Fail fast on a misconfigured secret (empty/wrong type) instead
+    # of silently minting unsecreted codes the caller believes are
+    # secreted. The validated bytes are not retained or printed.
+    _secret_bytes(verification_secret)
     entries = list(entries)
     reasons = [_skip_reason(entry) for entry in entries]
     approved_count = sum(1 for reason in reasons if reason is None)
@@ -144,14 +166,29 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
                             "reason": reason})
             continue
         filename = _unique_filename(entry.result.student_id, used_filenames)
+        effective_term = term or getattr(entry.result, "term", "")
+        if entry.verification_code is not None:
+            # Explicit string wins; False/"" disables. The PDF
+            # renderer validates the type.
+            entry_code = entry.verification_code
+        elif verification_secret is not None:
+            entry_code = verification_code_for_result(
+                entry.result, term=effective_term,
+                secret=verification_secret,
+            )
+        else:
+            # None: the PDF renderer auto-computes the unsecreted
+            # code bound to the printed term.
+            entry_code = None
         pdf = render_report_card_pdf(
             entry.result, entry.workflow,
             school_name=school_name,
-            term=term or getattr(entry.result, "term", ""),
+            term=effective_term,
             scores=entry.scores,
             extras=entry.extras,
             branding=entry.branding if entry.branding is not None else branding,
             layout=entry.layout if entry.layout is not None else layout,
+            verification_code=entry_code,
         )
         pdf_total_bytes += len(pdf)
         if max_total_bytes is not None \

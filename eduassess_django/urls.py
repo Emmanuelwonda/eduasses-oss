@@ -9,7 +9,10 @@ Staff views are gated by ``views.staff_required`` (HTML) and
 403 JSON instead of a redirect; staff session or scoped API key).
 The only public routes are ``guardian/<token>/`` and its PDF: the
 signed token is the sole identifier and every failure is a generic
-404 (see ``views.guardian_report``).
+404 (see ``views.guardian_report``). v1.1 adds ``bulk-generate/``,
+``verify-report/`` and their API counterparts; with
+``EDUASSESS_ENFORCE_TEACHER_SCOPE`` on, staff-session requests are
+limited to assigned classes (API-key requests are unaffected).
 """
 from django.urls import path
 
@@ -24,6 +27,8 @@ urlpatterns = [
     path("outbox/", views.outbox, name="outbox"),
     path("import/", views.csv_import, name="csv_import"),
     path("score-grid/", views.score_grid, name="score_grid"),
+    path("bulk-generate/", views.bulk_generate, name="bulk_generate"),
+    path("verify-report/", views.verify_report, name="verify_report"),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
     path("results.xlsx", views.results_xlsx, name="results_xlsx"),
@@ -40,6 +45,12 @@ urlpatterns = [
     path("api/analytics/", views.api_analytics, name="api_analytics"),
     path("api/promotions/", views.api_promotions, name="api_promotions"),
     path("api/ai-usage/", views.api_ai_usage, name="api_ai_usage"),
+    path(
+        "api/bulk-generate-comments/",
+        views.api_bulk_generate_comments,
+        name="api_bulk_generate_comments",
+    ),
+    path("api/verify-report/", views.api_verify_report, name="api_verify_report"),
     path(
         "api/students/<int:pk>/generate-comment/",
         views.api_generate_comment,

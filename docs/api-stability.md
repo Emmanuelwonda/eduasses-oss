@@ -366,3 +366,28 @@ To cut a release: bump `__version__` in both `__init__.py` files,
 update the changelog, run the full test suite and the synthetic/mock
 evaluation, and build the sdist/wheel to confirm the distribution
 version matches.
+
+## Additions in 1.1.0 (additive)
+
+1.1.0 is a minor release: everything frozen above is unchanged, and
+the following are **added** to the stable surface from 1.1.0:
+
+- Nine `eduassess.__all__` names: `TEMPLATE_PROVIDER`,
+  `TEMPLATE_VERSION`, `CommentTemplates`,
+  `DEFAULT_COMMENT_TEMPLATES`, `TemplateComment`,
+  `generate_template_comment`, `verification_code_for_result`,
+  `normalize_verification_code`, `verify_report_code`.
+- Renderer keyword `verification_code=` on the HTML/PDF report
+  renderers and `verification_secret=` / `BulkEntry.verification_code`
+  on the bulk ZIP builder (manifest shape unchanged). Note the new
+  default: reports now print a verification-code line unless
+  `verification_code=False`/`""` is passed.
+- Django: `TeacherAssignment` model + migration `0009`; settings
+  `EDUASSESS_ENFORCE_TEACHER_SCOPE` (default off),
+  `EDUASSESS_COMMENT_TEMPLATES`, `EDUASSESS_VERIFICATION_SECRET`,
+  `EDUASSESS_RATE_LIMIT_VERIFY`; pages `bulk-generate/` and
+  `verify-report/`; API endpoints `POST api/bulk-generate-comments/`
+  and `POST api/verify-report/`; `source` field (`ai`/`template`,
+  default `ai`) on comment generation; `bulk_generate_comments`
+  management command; additive `teacher_assignments` backup section
+  (older backups without it still restore).

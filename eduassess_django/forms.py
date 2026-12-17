@@ -6,7 +6,7 @@ CSRF token; these forms carry the validation for uploads/decisions.
 from django import forms
 
 from . import services
-from .models import DEFAULT_TERM
+from .models import DEFAULT_TERM, SchoolClass
 
 MAX_CSV_BYTES = 5 * 1024 * 1024  # 5 MiB is generous for a class CSV.
 
@@ -60,8 +60,22 @@ class CSVImportForm(forms.Form):
 
 
 class GenerateCommentForm(forms.Form):
-    """Request an AI comment suggestion for a term (teacher-gated)."""
+    """Request a comment suggestion for a term (teacher-gated).
 
+    ``source`` (v1.1, additive): ``"ai"`` (default, the historical
+    behaviour) asks the configured AI/mock provider; ``"template"``
+    builds a deterministic template comment with no AI call, so it
+    works when no provider is configured. Either way the suggestion
+    is pending until a teacher approves it.
+    """
+
+    source = forms.ChoiceField(
+        label="Comment source", required=False, initial="ai",
+        choices=[("ai", "AI provider (or mock)"),
+                 ("template", "Template (no AI)")],
+        help_text="Template comments need no AI provider and are "
+                  "still pending teacher approval.",
+    )
     term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
     session = forms.CharField(label="Session", max_length=20, required=False, initial="")
     style = forms.ChoiceField(
@@ -73,6 +87,68 @@ class GenerateCommentForm(forms.Form):
         label="Language code", max_length=20, required=False, initial="",
         help_text="BCP-47 code, e.g. en. Blank = school default. "
                   "Non-English output is untested; teacher review applies.",
+    )
+
+    def clean_source(self):
+        return self.cleaned_data.get("source") or "ai"
+
+    def clean_term(self):
+        return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
+
+
+class BulkGenerateForm(forms.Form):
+    """Bulk-generate pending comment suggestions for one class (v1.1).
+
+    Only students with scores in the period and no pending/approved/
+    edited comment for it are generated for; re-running is idempotent.
+    ``dry_run`` reports the counts and writes nothing. Nothing is
+    ever auto-approved.
+    """
+
+    school_class = forms.ModelChoiceField(
+        label="Class", queryset=SchoolClass.objects.all(),
+    )
+    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False, initial="")
+    source = forms.ChoiceField(
+        label="Comment source", required=False, initial="ai",
+        choices=[("ai", "AI provider (or mock)"),
+                 ("template", "Template (no AI)")],
+    )
+    dry_run = forms.BooleanField(
+        label="Dry run only (count, generate nothing)",
+        required=False,
+    )
+
+    def clean_source(self):
+        return self.cleaned_data.get("source") or "ai"
+
+    def clean_term(self):
+        return services.normalise_term(self.cleaned_data["term"])
+
+    def clean_session(self):
+        return services.normalise_session(self.cleaned_data["session"])
+
+
+class VerifyReportForm(forms.Form):
+    """Check a printed report verification code (v1.1, staff only).
+
+    The answer is match/no-match only; the code itself is never
+    stored or logged.
+    """
+
+    student_id = forms.CharField(
+        label="Student ID", max_length=64,
+        help_text="The school student ID printed on the report card.",
+    )
+    term = forms.CharField(label="Term", max_length=50, initial=DEFAULT_TERM)
+    session = forms.CharField(label="Session", max_length=20, required=False, initial="")
+    code = forms.CharField(
+        label="Verification code", max_length=64,
+        help_text="As printed on the report card, e.g. EA-XXXX-XXXX-XXXX.",
     )
 
     def clean_term(self):

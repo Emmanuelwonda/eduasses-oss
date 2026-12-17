@@ -202,3 +202,15 @@ msgstr ""
 
 msgid "Trait"
 msgstr ""
+
+msgid "Bulk comments"
+msgstr ""
+
+msgid "Verify report"
+msgstr ""
+
+msgid "Verification code"
+msgstr ""
+
+msgid "The school can check this code against its records to confirm this report."
+msgstr ""

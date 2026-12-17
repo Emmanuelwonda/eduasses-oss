@@ -43,10 +43,11 @@
   </p>
 {% endif %}
 
-<h2>AI report comment</h2>
+<h2>Report comment</h2>
 <p>
-  A generated comment is only a suggestion. It stays pending and is
-  never printed until you approve it (as-is or after editing).
+  A generated comment is only a suggestion, whether it comes from
+  the AI provider or from a template (no AI). It stays pending and
+  is never printed until you approve it (as-is or after editing).
 </p>
 <form method="post" action="{% url 'eduassess:generate_comment' student.pk %}">
   {% csrf_token %}

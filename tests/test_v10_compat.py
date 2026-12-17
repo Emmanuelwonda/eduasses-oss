@@ -182,10 +182,10 @@ class FrozenSurfaceTests(unittest.TestCase):
         missing = FROZEN_ALL - set(eduassess.__all__)
         self.assertEqual(missing, set())
 
-    def test_version_single_sourced_at_1_0_0(self):
+    def test_version_single_sourced(self):
         import eduassess_django
 
-        self.assertEqual(eduassess.__version__, "1.0.0")
+        self.assertEqual(eduassess.__version__, "1.1.0")
         self.assertEqual(eduassess_django.__version__, eduassess.__version__)
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('dynamic = ["version"]', pyproject)

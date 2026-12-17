@@ -854,3 +854,74 @@ class SchoolSettings(models.Model):
             f"{self.exam_weight:g}%, maximums {self.ca_max:g}/"
             f"{self.exam_max:g})"
         )
+
+
+# ---------------------------------------------------------------------------
+# v1.1: teacher scope assignments
+# ---------------------------------------------------------------------------
+
+class TeacherAssignment(models.Model):
+    """One staff user's assignment to a class (optionally one subject).
+
+    ``subject=None`` means the whole class (every subject); a subject
+    assignment covers only that subject in that class (score grid and
+    imports), while class-level surfaces (results, student pages)
+    treat any assignment to the class as access to the class.
+    Assignments only restrict anyone when the host enables
+    ``EDUASSESS_ENFORCE_TEACHER_SCOPE`` (default off; see
+    ``services.teacher_scope_enabled``). Approvers and superusers are
+    exempt from enforcement. Manage rows in the Django admin.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="eduassess_teacher_assignments",
+    )
+    school_class = models.ForeignKey(
+        SchoolClass,
+        on_delete=models.CASCADE,
+        related_name="teacher_assignments",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="teacher_assignments",
+        help_text="Blank = the whole class (all subjects).",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["user__username", "school_class__name", "subject__name"]
+        constraints = [
+            # One row per user+class+subject. A plain unique_together
+            # would not stop duplicate whole-class rows, because SQL
+            # treats NULL subjects as distinct; the conditional
+            # constraint below closes that hole.
+            models.UniqueConstraint(
+                fields=["user", "school_class", "subject"],
+                name="edu_teacher_assignment_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "school_class"],
+                condition=Q(subject__isnull=True),
+                name="edu_teacher_assignment_whole_unique",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["user", "school_class"],
+                name="edu_teacher_assign_user_idx",
+            ),
+            models.Index(
+                fields=["school_class", "subject"],
+                name="edu_teacher_assign_class_idx",
+            ),
+        ]
+
+    def __str__(self):
+        scope = self.subject.name if self.subject_id else "whole class"
+        return f"{self.user} -> {self.school_class} ({scope})"

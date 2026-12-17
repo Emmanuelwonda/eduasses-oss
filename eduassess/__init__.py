@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -35,6 +35,14 @@ from .security import (
     retention_cutoff, safe_filename, validate_zip_entries,
 )
 from .models import EXAMPLE_BANDS, GradeBand, GradingConfig, Student, SubjectScore
+from .comment_templates import (
+    DEFAULT_COMMENT_TEMPLATES, TEMPLATE_PROVIDER, TEMPLATE_VERSION,
+    CommentTemplates, TemplateComment, generate_template_comment,
+)
+from .verification import (
+    normalize_verification_code, verification_code_for_result,
+    verify_report_code,
+)
 
 __all__ = [
     "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
@@ -57,4 +65,9 @@ __all__ = [
     "check_upload_size", "escape_csv_cell", "escape_csv_row",
     "redact_text", "retention_cutoff", "safe_filename",
     "validate_zip_entries",
+    # Added in 1.1.0 (additive; see docs/api-stability.md).
+    "TEMPLATE_PROVIDER", "TEMPLATE_VERSION", "CommentTemplates",
+    "DEFAULT_COMMENT_TEMPLATES", "TemplateComment",
+    "generate_template_comment", "verification_code_for_result",
+    "normalize_verification_code", "verify_report_code",
 ]

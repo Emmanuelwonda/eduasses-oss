@@ -10,6 +10,7 @@ from .models import (
     ApiKey, Attendance, AuditLog, CommentApproval, DomainRating,
     GuardianAccessLink, NotificationOutbox, PromotionDecision, Remark,
     SchoolClass, SchoolSettings, Score, Student, Subject,
+    TeacherAssignment,
 )
 
 
@@ -219,3 +220,15 @@ class SchoolSettingsAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         # Deleting reverts to Django settings/defaults; allow it.
         return True
+
+
+@admin.register(TeacherAssignment)
+class TeacherAssignmentAdmin(admin.ModelAdmin):
+    # Assignments restrict staff only when the host enables
+    # EDUASSESS_ENFORCE_TEACHER_SCOPE; approvers/superusers are exempt.
+    list_display = ("user", "school_class", "subject", "created_at", "updated_at")
+    list_filter = ("school_class", "subject")
+    search_fields = ("user__username", "school_class__name", "subject__name")
+    autocomplete_fields = ("user", "school_class", "subject")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("user__username", "school_class__name", "subject__name")

@@ -8,8 +8,8 @@ security fixes:
 
 | Version | Supported |
 | --- | --- |
-| Latest 1.0.x | Yes |
-| 0.9.x and earlier | No — upgrade to the latest 1.0.x |
+| Latest 1.1.x | Yes |
+| 1.0.x and earlier | No — upgrade to the latest 1.1.x |
 
 ## Reporting a vulnerability
 
@@ -93,7 +93,7 @@ For anyone hosting the Django layer with real student data:
       restore before you need one. See
       [docs/privacy-and-retention.md](docs/privacy-and-retention.md).
 - [ ] Keep Python, Django and EduAssess updated; only the latest
-      1.0.x line receives security fixes.
+      1.1.x line receives security fixes.
 
 ## Handling keys and student data
 

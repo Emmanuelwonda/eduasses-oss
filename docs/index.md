@@ -1,6 +1,7 @@
 # Documentation index
 
-EduAssess OSS v1.0.0 is a code/API stability release. It is built and
+EduAssess OSS v1.1.0 builds additively on the v1.0.0 code/API
+stability release. It is built and
 tested with synthetic data only, has no live school users yet, and the
 AI comment feature defaults to a labelled mock provider — see the
 [FAQ](../FAQ.md) for the honest status in plain language.
@@ -40,6 +41,9 @@ AI comment feature defaults to a labelled mock provider — see the
   URLs, admin, views, permissions, settings.
 - [JSON API](api.md) — staff-authenticated results, broadsheet,
   analytics, transcript, promotions, and AI-usage endpoints.
+- [Teacher scope, bulk & verification](teacher-scope-bulk-verification.md)
+  — opt-in teacher assignment scoping, bulk and template comment
+  generation, report verification codes (v1.1.0).
 - [Guardian access](guardian-access.md) — signed, expiring,
   revocable guardian report links, staff dashboard, API keys, and
   the recorded-only notification outbox.

@@ -23,7 +23,9 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import (
+    Http404, HttpResponse, HttpResponseForbidden, JsonResponse,
+)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -34,9 +36,9 @@ from eduassess.report import render_report_card_html
 from . import ratelimit, services
 from .forms import (
     ApiKeyForm, AttendanceForm, AuditFilterForm, BackupRestoreForm,
-    CommentDecisionForm, CSVImportForm, DomainRatingForm,
+    BulkGenerateForm, CommentDecisionForm, CSVImportForm, DomainRatingForm,
     GenerateCommentForm, GuardianLinkForm, NotificationForm,
-    PromotionFinalizeForm, RemarkForm, SchoolSettingsForm,
+    PromotionFinalizeForm, RemarkForm, SchoolSettingsForm, VerifyReportForm,
 )
 from .models import (
     Attendance, CommentApproval, DomainRating, PromotionDecision, Remark,
@@ -55,6 +57,72 @@ def staff_required(view_func):
         return view_func(request, *args, **kwargs)
 
     return _wrapped
+
+
+# ---------------------------------------------------------------------------
+# v1.1: teacher scope helpers
+#
+# Enforcement is opt-in (EDUASSESS_ENFORCE_TEACHER_SCOPE, default
+# off): with it off every check below passes and behaviour is exactly
+# the pre-v1.1 behaviour. With it on, non-exempt staff only see/act
+# on assigned classes; approvers/superusers are exempt. API-key-only
+# requests are unaffected (``_scope_user`` returns None for them, and
+# the service helpers allow None): a key's read/generate scope stays
+# its only limit, as before v1.1.
+# ---------------------------------------------------------------------------
+
+SCOPE_FORBIDDEN_MESSAGE = (
+    "Teacher scope: this class/student is not assigned to you. "
+    "Ask an approver to assign it if you need access."
+)
+
+
+def _scope_user(request):
+    """Staff session user for scope checks, or None (API-key/system)."""
+    if getattr(request, "api_key", None) is not None:
+        return None
+    user = getattr(request, "user", None)
+    if user is not None and user.is_authenticated and user.is_staff:
+        return user
+    return None
+
+
+def _forbidden_html():
+    return HttpResponseForbidden(SCOPE_FORBIDDEN_MESSAGE)
+
+
+def _forbidden_json():
+    return JsonResponse(
+        {"error": SCOPE_FORBIDDEN_MESSAGE, "code": "teacher_scope_forbidden"},
+        status=403,
+    )
+
+
+def _student_scope_denied(request, student):
+    return not services.can_access_student(_scope_user(request), student)
+
+
+def _admin_scope_denied(request):
+    """Whole-school admin surfaces are exempt-only when scope is on.
+
+    Backup/restore, the audit log, API keys, the notification outbox
+    and school settings expose or change every class's data, so a
+    scope-limited teacher cannot use them while enforcement is on.
+    """
+    return services.teacher_scope_applies(_scope_user(request))
+
+
+def _verification_code(result, term, session):
+    """Secret-derived printed code, or False when core lacks it.
+
+    False (not None) is passed to renderers that accept the kwarg so
+    they never fall back to an unsecreted auto code that staff
+    verification (secret-derived) would not match.
+    """
+    try:
+        return services.report_verification_code(result, term, session)
+    except ImportError:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +167,17 @@ def _generate_bucket(request):
     if row is not None:
         return f"generate:api-key:{getattr(row, 'pk', '')}"
     return "generate"
+
+
+def _verify_bucket(request):
+    """Per-actor verification bucket (still keyed by hashed client IP)."""
+    user = getattr(request, "user", None)
+    if user is not None and getattr(user, "is_authenticated", False):
+        return f"verify:user:{user.pk}"
+    row = getattr(request, "api_key", None)
+    if row is not None:
+        return f"verify:api-key:{getattr(row, 'pk', '')}"
+    return "verify"
 
 
 def _max_upload_bytes(setting_name, default):
@@ -190,7 +269,8 @@ def results_list(request):
     """Ranked results for a term, optionally filtered to one class."""
     term, session, class_id = _filters(request)
     results = services.ranked_results(
-        term, school_class_id=class_id, session=session
+        term, school_class_id=class_id, session=session,
+        user=_scope_user(request),
     )
     pk_by_student_id = dict(
         Student.objects.filter(
@@ -209,7 +289,7 @@ def results_list(request):
             "results": results,
             "rows": rows,
             "summary": services.summarise(results),
-            "classes": SchoolClass.objects.all(),
+            "classes": services.scoped_classes_qs(_scope_user(request)),
             "selected_class_id": class_id,
         },
     )
@@ -221,6 +301,8 @@ def student_detail(request, pk):
     student = get_object_or_404(
         Student.objects.select_related("school_class"), pk=pk
     )
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     term, session, _class_id = _filters(request)
     result = services.result_for_student(student, term, session=session)
     scores = (
@@ -246,6 +328,17 @@ def student_detail(request, pk):
             ),
         },
     )
+
+
+def _import_scope_error(request, core_students, term, session):
+    """Teacher-scope rejection message for parsed rows, or None."""
+    try:
+        services.validate_import_scope(
+            core_students, _scope_user(request), term=term, session=session
+        )
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 @staff_required
@@ -297,6 +390,23 @@ def csv_import(request):
                             {"form": form},
                         )
                     if form.cleaned_data.get("dry_run"):
+                        # Surface a teacher-scope rejection in the
+                        # dry run too (parse failures fall through to
+                        # the row-error report below).
+                        try:
+                            parsed = import_students_xlsx(raw)
+                        except ValueError:
+                            parsed = None
+                        scope_error = (
+                            _import_scope_error(request, parsed, term, session)
+                            if parsed is not None else None
+                        )
+                        if scope_error:
+                            form.add_error("csv_file", scope_error)
+                            return render(
+                                request, "eduassess_django/import.html",
+                                {"form": form},
+                            )
                         report = services.dry_run_xlsx(raw)
                         return render(
                             request,
@@ -311,6 +421,20 @@ def csv_import(request):
                 else:
                     text = services.decode_csv_upload(raw)
                     if form.cleaned_data.get("dry_run"):
+                        try:
+                            parsed = import_students_csv(text)
+                        except ValueError:
+                            parsed = None
+                        scope_error = (
+                            _import_scope_error(request, parsed, term, session)
+                            if parsed is not None else None
+                        )
+                        if scope_error:
+                            form.add_error("csv_file", scope_error)
+                            return render(
+                                request, "eduassess_django/import.html",
+                                {"form": form},
+                            )
                         report = services.dry_run_csv(text)
                         return render(
                             request,
@@ -354,15 +478,19 @@ def _results_url():
 @staff_required
 @require_POST
 def generate_comment(request, pk):
-    """Generate a pending AI comment suggestion for a student."""
+    """Generate a pending comment suggestion (AI or template)."""
     student = get_object_or_404(Student, pk=pk)
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     form = GenerateCommentForm(request.POST)
     style = language = None
+    source = "ai"
     if form.is_valid():
         term = form.cleaned_data["term"]
         session = form.cleaned_data.get("session", "")
         style = form.cleaned_data.get("style") or None
         language = form.cleaned_data.get("language") or None
+        source = form.cleaned_data.get("source") or "ai"
     else:
         term = _term_from(request, "POST")
         session = _session_from(request, "POST")
@@ -381,10 +509,16 @@ def generate_comment(request, pk):
         response["Retry-After"] = str(limit_result.retry_after)
         return response
     try:
-        approval = services.create_comment_suggestion(
-            student, term=term, actor=request.user, session=session,
-            style=style, language=language,
-        )
+        if source == "template":
+            approval = services.create_template_comment_suggestion(
+                student, term=term, actor=request.user, session=session,
+                style=style, language=language,
+            )
+        else:
+            approval = services.create_comment_suggestion(
+                student, term=term, actor=request.user, session=session,
+                style=style, language=language,
+            )
     except AIError as exc:
         # Honest reason code, no stack trace, no fake comment.
         messages.error(
@@ -394,9 +528,14 @@ def generate_comment(request, pk):
     except ValueError as exc:
         messages.error(request, f"Could not generate a comment: {exc}")
     else:
+        origin = (
+            "from a template (no AI)"
+            if approval.provider == "template"
+            else f"via {approval.provider} provider"
+        )
         messages.success(
             request,
-            f"Comment suggestion created via {approval.provider} provider. "
+            f"Comment suggestion created {origin}. "
             "It is pending your approval and will not print until approved.",
         )
     return redirect(f"{_student_url(student)}{_period_query(term, session)}")
@@ -412,6 +551,8 @@ def _decide(request, approval_id, action):
     approval = get_object_or_404(
         CommentApproval.objects.select_related("student"), pk=approval_id
     )
+    if _student_scope_denied(request, approval.student):
+        return _forbidden_html()
     edited_text = None
     if action == services.ACTION_EDIT:
         form = CommentDecisionForm(
@@ -506,6 +647,8 @@ def report_card_html(request, pk):
     student = get_object_or_404(
         Student.objects.select_related("school_class"), pk=pk
     )
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     term, session, _class_id = _filters(request)
     result, workflow = services.report_workflow(student, term, session=session)
     extras = services.report_extras(student, term, session)
@@ -515,6 +658,8 @@ def report_card_html(request, pk):
         kwargs["branding"] = _branding()
     if "layout" in params:
         kwargs["layout"] = _layout()
+    if "verification_code" in params:
+        kwargs["verification_code"] = _verification_code(result, term, session)
     html = render_report_card_html(result, workflow, **kwargs)
     return HttpResponse(html, content_type="text/html; charset=utf-8")
 
@@ -529,6 +674,8 @@ def report_card_pdf(request, pk):
     instead of pretending a PDF exists.
     """
     student = get_object_or_404(Student, pk=pk)
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     term, session, _class_id = _filters(request)
     result, workflow = services.report_workflow(student, term, session=session)
     try:
@@ -543,7 +690,8 @@ def report_card_pdf(request, pk):
         )
     extras = services.report_extras(student, term, session)
     pdf = _call_pdf_renderer(
-        render_report_card_pdf, result, workflow, term, session, extras=extras
+        render_report_card_pdf, result, workflow, term, session, extras=extras,
+        verification_code=_verification_code(result, term, session),
     )
     if isinstance(pdf, str):
         pdf = pdf.encode("utf-8")
@@ -554,7 +702,8 @@ def report_card_pdf(request, pk):
     return response
 
 
-def _call_pdf_renderer(renderer, result, workflow, term="", session="", extras=None):
+def _call_pdf_renderer(renderer, result, workflow, term="", session="",
+                       extras=None, verification_code=None):
     """Call the core PDF renderer with the arguments it accepts."""
     params = inspect.signature(renderer).parameters
     kwargs = {}
@@ -570,6 +719,12 @@ def _call_pdf_renderer(renderer, result, workflow, term="", session="", extras=N
         kwargs["branding"] = _branding()
     if "layout" in params:
         kwargs["layout"] = _layout()
+    if "verification_code" in params:
+        # Explicit secret-derived code (or False = off); never leave
+        # the renderer to derive an unsecreted auto code.
+        kwargs["verification_code"] = (
+            verification_code if verification_code is not None else False
+        )
     if "workflow" in params or len(params) >= 2:
         return renderer(result, workflow, **kwargs)
     return renderer(result, **kwargs)
@@ -584,7 +739,7 @@ def _filter_context(request):
     return {
         "term": term,
         "session": session,
-        "classes": SchoolClass.objects.all(),
+        "classes": services.scoped_classes_qs(_scope_user(request)),
         "selected_class_id": class_id,
     }, (term, session, class_id)
 
@@ -596,7 +751,8 @@ def broadsheet_page(request):
     try:
         # Cached by versioned key; invalidated on score changes.
         sheet = services.cached_broadsheet(
-            term, session=session, school_class_id=class_id
+            term, session=session, school_class_id=class_id,
+            user=_scope_user(request),
         )
     except ImportError:
         return HttpResponse(
@@ -627,7 +783,8 @@ def analytics_page(request):
     context, (term, session, class_id) = _filter_context(request)
     try:
         analytics = services.cached_subject_analytics(
-            term, session=session, school_class_id=class_id
+            term, session=session, school_class_id=class_id,
+            user=_scope_user(request),
         )
     except ImportError:
         return HttpResponse(
@@ -661,6 +818,7 @@ def bulk_report_zip(request):
         zip_bytes, _manifest = services.build_bulk_zip(
             term, session=session, school_class_id=class_id,
             branding=_branding(), layout=_layout(),
+            user=_scope_user(request),
         )
     except ImportError:
         return HttpResponse(
@@ -889,7 +1047,8 @@ def _api_params(request):
 def _api_results(request):
     term, session, class_id = _filters(request)
     results = services.ranked_results(
-        term, school_class_id=class_id, session=session
+        term, school_class_id=class_id, session=session,
+        user=_scope_user(request),
     )
     return term, session, class_id, results
 
@@ -985,7 +1144,8 @@ def api_broadsheet(request):
     term, session, class_id = _filters(request)
     try:
         sheet = services.cached_broadsheet(
-            term, session=session, school_class_id=class_id
+            term, session=session, school_class_id=class_id,
+            user=_scope_user(request),
         )
     except ImportError:
         return JsonResponse(
@@ -1005,7 +1165,8 @@ def api_analytics(request):
     term, session, class_id = _filters(request)
     try:
         analytics = services.cached_subject_analytics(
-            term, session=session, school_class_id=class_id
+            term, session=session, school_class_id=class_id,
+            user=_scope_user(request),
         )
     except ImportError:
         return JsonResponse(
@@ -1034,6 +1195,8 @@ def report_data(request, pk):
     student = get_object_or_404(
         Student.objects.select_related("school_class"), pk=pk
     )
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     term, session, _class_id = _filters(request)
     if request.method == "POST":
         action = request.POST.get("action", "")
@@ -1162,6 +1325,8 @@ def transcript_page(request, pk):
     student = get_object_or_404(
         Student.objects.select_related("school_class"), pk=pk
     )
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     transcript = services.transcript_for_student(student)
     context = {"student": student, "transcript": transcript,
                "layout": _layout()}
@@ -1172,6 +1337,8 @@ def transcript_page(request, pk):
 @staff_required
 def transcript_pdf(request, pk):
     student = get_object_or_404(Student, pk=pk)
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     from eduassess.transcript import render_transcript_pdf
 
     kwargs = {"school_name": _school_name()}
@@ -1193,6 +1360,8 @@ def transcript_pdf(request, pk):
 @staff_required
 def transcript_csv(request, pk):
     student = get_object_or_404(Student, pk=pk)
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     from eduassess.transcript import export_transcript_csv
 
     text = export_transcript_csv(services.transcript_for_student(student))
@@ -1208,6 +1377,8 @@ def transcript_csv(request, pk):
 def api_transcript(request, pk):
     """GET api/transcript/<pk>/ -- cumulative transcript JSON."""
     student = get_object_or_404(Student, pk=pk)
+    if _student_scope_denied(request, student):
+        return _forbidden_json()
     transcript = services.transcript_for_student(student)
     return JsonResponse({"transcript": transcript.to_dict()})
 
@@ -1222,7 +1393,8 @@ def api_promotions(request):
         "session": session,
         "class_id": class_id,
         "promotions": services.promotion_list(
-            term, session=session, school_class_id=class_id
+            term, session=session, school_class_id=class_id,
+            user=_scope_user(request),
         ),
     })
 
@@ -1246,16 +1418,31 @@ def api_generate_comment(request, pk):
     if not limit_result.allowed:
         return _rate_limited_json(limit_result)
     student = get_object_or_404(Student, pk=pk)
+    if _student_scope_denied(request, student):
+        return _forbidden_json()
     params = _api_params(request)
     term = services.normalise_term(params.get("term"))
     session = services.normalise_session(params.get("session"))
     style = str(params.get("style") or "").strip() or None
     language = str(params.get("language") or "").strip() or None
-    try:
-        approval = services.create_comment_suggestion(
-            student, term=term, actor=_api_actor(request), session=session,
-            style=style, language=language,
+    source = str(params.get("source") or "ai").strip().lower()
+    if source not in ("ai", "template"):
+        return JsonResponse(
+            {"error": "source must be 'ai' or 'template'",
+             "code": "invalid_request"},
+            status=400,
         )
+    try:
+        if source == "template":
+            approval = services.create_template_comment_suggestion(
+                student, term=term, actor=_api_actor(request),
+                session=session, style=style, language=language,
+            )
+        else:
+            approval = services.create_comment_suggestion(
+                student, term=term, actor=_api_actor(request),
+                session=session, style=style, language=language,
+            )
     except AIError as exc:
         return JsonResponse(
             {"error": str(exc), "code": exc.code}, status=503
@@ -1449,7 +1636,7 @@ def dashboard(request):
             status=503,
             content_type="text/plain; charset=utf-8",
         )
-    data = dict(dashboard_data(term, session) or {})
+    data = dict(dashboard_data(term, session, user=_scope_user(request)) or {})
     subject_rows = _subject_rows(data.get("subject_analytics"))
     grade_rows = _grade_rows(data.get("grade_distribution"), subject_rows)
     ai_usage = data.get("ai_usage")
@@ -1527,6 +1714,8 @@ def guardian_links(request, pk):
     student = get_object_or_404(
         Student.objects.select_related("school_class"), pk=pk
     )
+    if _student_scope_denied(request, student):
+        return _forbidden_html()
     term, session, _class_id = _filters(request)
     form = GuardianLinkForm(initial={"days": 30})
     issued_url = ""
@@ -1633,6 +1822,8 @@ def api_issue_guardian_link(request, pk):
         student = Student.objects.get(pk=pk)
     except Student.DoesNotExist:
         return JsonResponse({"error": "student not found"}, status=404)
+    if _student_scope_denied(request, student):
+        return _forbidden_json()
     params = _api_params(request)
     form = GuardianLinkForm({
         "days": params.get("days", 30),
@@ -1684,9 +1875,11 @@ def api_revoke_guardian_link(request, link_id):
                       "installation"},
             status=503,
         )
-    row = model.objects.filter(pk=link_id).first()
+    row = model.objects.select_related("student").filter(pk=link_id).first()
     if row is None:
         return JsonResponse({"error": "guardian link not found"}, status=404)
+    if _student_scope_denied(request, row.student):
+        return _forbidden_json()
     try:
         revoke(row, request.user)
     except (ValueError, PermissionError) as exc:
@@ -1798,6 +1991,7 @@ def guardian_report(request, token):
             "session": session,
             "result": result,
             "approved_text": workflow.approved_text,
+            "verification_code": _verification_code(result, term, session) or "",
             "extras": services.report_extras(student, term, session),
             "expires_at": getattr(row, "expires_at", None),
             "pdf_url": reverse(
@@ -1829,6 +2023,7 @@ def guardian_report_pdf(request, token):
     pdf = _call_pdf_renderer(
         render_report_card_pdf, result, workflow, term, session,
         extras=extras,
+        verification_code=_verification_code(result, term, session),
     )
     if isinstance(pdf, str):
         pdf = pdf.encode("utf-8")
@@ -1842,6 +2037,8 @@ def guardian_report_pdf(request, token):
 @staff_required
 def api_keys(request):
     """Staff page: list, create (raw key shown once) and revoke keys."""
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     form = ApiKeyForm(initial={"scope": "read"})
     raw_key = ""
     created_key = None
@@ -1927,6 +2124,8 @@ def outbox(request):
     been delivered until the host school connects its own service
     and drains the outbox.
     """
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     term, session, _class_id = _filters(request)
     form = NotificationForm(initial={"term": term, "session": session})
     if request.method == "POST":
@@ -2012,6 +2211,23 @@ def _selected_class_subject(request, source="GET"):
     return school_class, subject
 
 
+def _grid_subjects(scope_user, school_class):
+    """Subjects offered on the grid (scope-filtered when enforced)."""
+    subjects = Subject.objects.all()
+    if school_class is None or not services.teacher_scope_applies(scope_user):
+        return subjects
+    from .models import TeacherAssignment
+
+    assignments = TeacherAssignment.objects.filter(
+        user_id=scope_user.pk, school_class=school_class
+    )
+    if assignments.filter(subject__isnull=True).exists():
+        return subjects
+    return subjects.filter(
+        pk__in=assignments.values_list("subject_id", flat=True)
+    )
+
+
 @staff_required
 def score_grid(request):
     """Score-entry grid: one class + subject + term/session (staff).
@@ -2029,6 +2245,10 @@ def score_grid(request):
         term, session = _term_from(request, "POST"), _session_from(request, "POST")
         school_class, subject = _selected_class_subject(request, "POST")
         submitted = request.POST
+        if school_class is not None and not services.can_access_subject(
+            _scope_user(request), school_class.pk, subject
+        ):
+            return _forbidden_html()
         if school_class is None or subject is None:
             messages.error(
                 request, "Choose a class and a subject before saving."
@@ -2055,6 +2275,13 @@ def score_grid(request):
     else:
         term, session = _term_from(request), _session_from(request)
         school_class, subject = _selected_class_subject(request)
+    # Teacher scope (v1.1): the class must be assigned, and the
+    # subject covered by a whole-class or that-subject assignment.
+    scope_user = _scope_user(request)
+    if school_class is not None and not services.can_access_subject(
+        scope_user, school_class.pk, subject
+    ):
+        return _forbidden_html()
     rows = []
     ca_max, exam_max = services.score_maximums()
     if school_class is not None and subject is not None:
@@ -2075,8 +2302,8 @@ def score_grid(request):
         {
             "term": term,
             "session": session,
-            "classes": SchoolClass.objects.all(),
-            "subjects": Subject.objects.all(),
+            "classes": services.scoped_classes_qs(scope_user),
+            "subjects": _grid_subjects(scope_user, school_class),
             "selected_class": school_class,
             "selected_subject": subject,
             "rows": rows,
@@ -2116,7 +2343,8 @@ def broadsheet_xlsx(request):
     """GET broadsheet.xlsx?term=&session=&class_id= -- staff download."""
     term, session, class_id = _filters(request)
     results = services.ranked_results(
-        term, school_class_id=class_id, session=session
+        term, school_class_id=class_id, session=session,
+        user=_scope_user(request),
     )
     return _xlsx_download(
         services.broadsheet_xlsx_rows(results),
@@ -2130,7 +2358,8 @@ def results_xlsx(request):
     """GET results.xlsx?term=&session=&class_id= -- staff download."""
     term, session, class_id = _filters(request)
     results = services.ranked_results(
-        term, school_class_id=class_id, session=session
+        term, school_class_id=class_id, session=session,
+        user=_scope_user(request),
     )
     return _xlsx_download(
         services.results_xlsx_rows(results),
@@ -2148,6 +2377,8 @@ def backup_page(request):
     keys, guardian token hashes or notification recipients (see
     ``services.BACKUP_EXCLUDED``).
     """
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     report = None
     if request.method == "POST":
         form = BackupRestoreForm(request.POST, request.FILES)
@@ -2236,6 +2467,8 @@ def backup_page(request):
 @staff_required
 def backup_download(request):
     """GET backup/download/ -- whole-school backup JSON (staff)."""
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     import json
     from datetime import date
 
@@ -2266,6 +2499,8 @@ def _audit_filter_values(request):
 @staff_required
 def audit_log_page(request):
     """Audit viewer: filter by action, actor and date range (staff)."""
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     form, values = _audit_filter_values(request)
     entries = []
     if values is not None:
@@ -2288,6 +2523,8 @@ def audit_log_page(request):
 @staff_required
 def audit_csv(request):
     """GET audit.csv with the viewer's filters -- staff CSV export."""
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     _form, values = _audit_filter_values(request)
     if values is None:
         return HttpResponse(
@@ -2325,6 +2562,8 @@ def school_settings_page(request):
     ``services.effective_school_settings``). Until the first save,
     nothing is stored and behaviour is unchanged.
     """
+    if _admin_scope_denied(request):
+        return _forbidden_html()
     import json
 
     branding_error = ""
@@ -2411,3 +2650,249 @@ def school_settings_page(request):
             "header_text_colour": services.branding_text_colour(colour),
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# v1.1: bulk comment generation + report verification
+# ---------------------------------------------------------------------------
+
+def _api_bool(value):
+    """JSON/form boolean: True only for true/1/yes/on spellings."""
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _lookup_student_for_verify(raw_student_id):
+    """Student by school student_id (or pk), or None.
+
+    Used only by the verify surfaces, whose answer is match/no-match:
+    an unknown ID is a generic no-match, never an enumeration aid.
+    """
+    raw = str(raw_student_id or "").strip()
+    if not raw:
+        return None
+    student = Student.objects.filter(student_id=raw).first()
+    if student is None and raw.isdigit():
+        student = Student.objects.filter(pk=int(raw)).first()
+    return student
+
+
+@staff_required
+def bulk_generate(request):
+    """Bulk-generate pending comment suggestions for one class.
+
+    Eligible students only (scores in period, no pending/approved/
+    edited comment); re-running is idempotent, dry-run writes
+    nothing, and nothing is auto-approved. Rate-limited like single
+    generation; teacher-scope checked when enforcement is on.
+    """
+    report = None
+    scope_user = _scope_user(request)
+    if request.method == "POST":
+        raw_class_id = (request.POST.get("school_class") or "").strip()
+        if raw_class_id.isdigit() and not services.can_access_class(
+            scope_user, int(raw_class_id)
+        ):
+            return _forbidden_html()
+        form = BulkGenerateForm(request.POST)
+        form.fields["school_class"].queryset = services.scoped_classes_qs(
+            scope_user
+        )
+        if form.is_valid():
+            limit_result = ratelimit.check_setting_rate_limit(
+                request, "EDUASSESS_RATE_LIMIT_GENERATE",
+                _generate_bucket(request),
+            )
+            if not limit_result.allowed:
+                messages.error(
+                    request,
+                    "Too many comment generation requests. Please wait "
+                    f"{limit_result.retry_after} seconds and try again.",
+                )
+            else:
+                data = form.cleaned_data
+                try:
+                    report = services.bulk_generate_comments(
+                        data["school_class"].pk, data["term"],
+                        session=data["session"], actor=request.user,
+                        source=data["source"], dry_run=data["dry_run"],
+                    )
+                except PermissionError:
+                    return _forbidden_html()
+                except (AIError, ValueError) as exc:
+                    messages.error(
+                        request, f"Bulk generation failed: {exc}"
+                    )
+                else:
+                    counts = report["counts"]
+                    if report["dry_run"]:
+                        messages.success(
+                            request,
+                            "Dry run: "
+                            f"{counts['would_generate']} student(s) would "
+                            f"be generated for, {counts['skipped']} "
+                            "skipped. Nothing was written.",
+                        )
+                    else:
+                        messages.success(
+                            request,
+                            f"Generated {counts['generated']} pending "
+                            f"suggestion(s), {counts['skipped']} skipped, "
+                            f"{counts['failed']} failed. Nothing is "
+                            "approved until a teacher reviews it.",
+                        )
+    else:
+        form = BulkGenerateForm(initial={
+            "term": _term_from(request), "session": _session_from(request),
+        })
+        form.fields["school_class"].queryset = services.scoped_classes_qs(
+            scope_user
+        )
+    return render(
+        request, "eduassess_django/bulk_generate.html",
+        {"form": form, "report": report},
+    )
+
+
+@api_staff_required
+@api_auth_required("generate")
+@require_POST
+def api_bulk_generate_comments(request):
+    """POST api/bulk-generate-comments/ -- bulk generation report JSON.
+
+    Body (JSON or form): ``class_id``, ``term``, ``session``,
+    ``source`` (``ai`` default / ``template``), ``dry_run``.
+    Generate-scoped (staff session or generate API key; keys are
+    unaffected by teacher scope, staff sessions are scope-checked),
+    rate-limited like single generation.
+    """
+    limit_result = ratelimit.check_setting_rate_limit(
+        request, "EDUASSESS_RATE_LIMIT_GENERATE", _generate_bucket(request)
+    )
+    if not limit_result.allowed:
+        return _rate_limited_json(limit_result)
+    params = _api_params(request)
+    raw_class_id = (
+        params.get("class_id") or params.get("school_class_id")
+        or params.get("school_class") or ""
+    )
+    if not str(raw_class_id).strip().isdigit():
+        return JsonResponse(
+            {"error": "class_id is required", "code": "invalid_request"},
+            status=400,
+        )
+    class_id = int(str(raw_class_id).strip())
+    if not services.can_access_class(_scope_user(request), class_id):
+        return _forbidden_json()
+    source = str(params.get("source") or "ai").strip().lower()
+    if source not in ("ai", "template"):
+        return JsonResponse(
+            {"error": "source must be 'ai' or 'template'",
+             "code": "invalid_request"},
+            status=400,
+        )
+    try:
+        report = services.bulk_generate_comments(
+            class_id,
+            services.normalise_term(params.get("term")),
+            session=services.normalise_session(params.get("session")),
+            actor=_api_actor(request),
+            source=source,
+            dry_run=_api_bool(params.get("dry_run")),
+            style=str(params.get("style") or "").strip() or None,
+            language=str(params.get("language") or "").strip() or None,
+        )
+    except PermissionError:
+        return _forbidden_json()
+    except ValueError as exc:
+        return JsonResponse(
+            {"error": str(exc), "code": "invalid_request"}, status=400
+        )
+    return JsonResponse(report)
+
+
+@staff_required
+def verify_report(request):
+    """Staff page: check a printed report verification code.
+
+    Match/no-match only. An unknown student ID is a generic
+    no-match; a known student in an unassigned class is a clear 403
+    when teacher-scope enforcement is on. Rate-limited
+    (``EDUASSESS_RATE_LIMIT_VERIFY``); attempts are audited without
+    the code value.
+    """
+    form = VerifyReportForm(initial={
+        "term": _term_from(request), "session": _session_from(request),
+    })
+    match = None
+    searched = None
+    if request.method == "POST":
+        form = VerifyReportForm(request.POST)
+        if form.is_valid():
+            limit_result = ratelimit.check_setting_rate_limit(
+                request, "EDUASSESS_RATE_LIMIT_VERIFY",
+                _verify_bucket(request),
+            )
+            if not limit_result.allowed:
+                return _rate_limited_text(limit_result)
+            data = form.cleaned_data
+            searched = {
+                "student_id": data["student_id"],
+                "term": data["term"],
+                "session": data["session"],
+            }
+            student = _lookup_student_for_verify(data["student_id"])
+            if student is not None and _student_scope_denied(request, student):
+                return _forbidden_html()
+            if student is None:
+                services.audit_verification_attempt(
+                    request.user, None, data["term"], data["session"], False
+                )
+                match = False
+            else:
+                match = services.verify_report_code_for_student(
+                    student, data["code"], term=data["term"],
+                    session=data["session"], actor=request.user,
+                )
+    return render(
+        request, "eduassess_django/verify_report.html",
+        {"form": form, "match": match, "searched": searched},
+    )
+
+
+@api_staff_required
+@api_auth_required("read")
+@require_POST
+def api_verify_report(request):
+    """POST api/verify-report/ -- ``{"match": bool}`` only.
+
+    Body (JSON or form): ``student_id``, ``term``, ``session``,
+    ``code``. Read-scoped; staff sessions are teacher-scope checked
+    (unassigned student = 403), API keys are unaffected by scope.
+    Unknown student IDs return a generic ``{"match": false}``.
+    Rate-limited (``EDUASSESS_RATE_LIMIT_VERIFY``).
+    """
+    limit_result = ratelimit.check_setting_rate_limit(
+        request, "EDUASSESS_RATE_LIMIT_VERIFY", _verify_bucket(request)
+    )
+    if not limit_result.allowed:
+        return _rate_limited_json(limit_result)
+    params = _api_params(request)
+    term = services.normalise_term(params.get("term"))
+    session = services.normalise_session(params.get("session"))
+    code = params.get("code") or params.get("verification_code") or ""
+    student = _lookup_student_for_verify(params.get("student_id"))
+    if student is not None and _student_scope_denied(request, student):
+        return _forbidden_json()
+    if student is None:
+        services.audit_verification_attempt(
+            _api_actor(request), None, term, session, False
+        )
+        match = False
+    else:
+        match = services.verify_report_code_for_student(
+            student, str(code), term=term, session=session,
+            actor=_api_actor(request),
+        )
+    return JsonResponse({"match": match, "term": term, "session": session})

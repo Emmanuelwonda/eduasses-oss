@@ -281,9 +281,11 @@ def ai_calls_this_month(now=None) -> int:
     from .models import CommentApproval
 
     now = now or timezone.now()
+    # Mock and template (v1.1) suggestions are not AI calls and never
+    # count against the monthly cap or the usage summary.
     return CommentApproval.objects.filter(
         created_at__year=now.year, created_at__month=now.month,
-    ).exclude(provider="mock").count()
+    ).exclude(provider="mock").exclude(provider="template").count()
 
 
 def ai_usage_summary(now=None) -> dict:
@@ -301,7 +303,7 @@ def ai_usage_summary(now=None) -> dict:
     now = now or timezone.now()
     rows = CommentApproval.objects.filter(
         created_at__year=now.year, created_at__month=now.month,
-    ).exclude(provider="mock")
+    ).exclude(provider="mock").exclude(provider="template")
     totals = rows.aggregate(
         prompt_tokens=Sum("prompt_tokens"),
         completion_tokens=Sum("completion_tokens"),
@@ -416,11 +418,15 @@ def student_to_core(db_student, term: Optional[str] = None,
 
 def ranked_results(term: Optional[str] = None, school_class_id=None,
                    config: Optional[GradingConfig] = None,
-                   session: Optional[str] = "") -> list:
+                   session: Optional[str] = "", user=None) -> list:
     """Ranked core results for active students, optionally per class.
 
     Students with no scores in the term are included with average 0.0
     so staff can see who is missing marks; ranking is the core's.
+    ``user`` (v1.1, additive): when teacher-scope enforcement is on
+    and the user is a non-exempt staff user, only their assigned
+    classes are included (intersected with ``school_class_id``).
+    ``user=None`` (system/API-key callers) is unaffected.
     """
     from django.db.models import Prefetch
 
@@ -444,6 +450,10 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
     )
     if school_class_id:
         students = students.filter(school_class_id=school_class_id)
+    if teacher_scope_applies(user):
+        students = students.filter(
+            school_class_id__in=assigned_class_ids(user)
+        )
     core_students = [student_to_core(s, term, session) for s in students]
     return compute_ranked(core_students, config)
 
@@ -484,6 +494,13 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
 
     fallback_term = normalise_term(term)
     fallback_session = normalise_session(session)
+    # v1.1 teacher scope: validate every row before writing anything,
+    # so a rejected import imports nothing at all. No-op when
+    # enforcement is off, the actor is exempt, or the actor is not a
+    # staff user (system/API-key imports are unaffected).
+    validate_import_scope(
+        core_students, actor, term=fallback_term, session=fallback_session
+    )
     counts = {"students": 0, "scores": 0, "classes": 0, "subjects": 0}
     periods = set()
     with transaction.atomic():
@@ -695,7 +712,8 @@ def _approved_workflow(result, approval):
 
 def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
                  school_class_id=None,
-                 config: Optional[GradingConfig] = None) -> list:
+                 config: Optional[GradingConfig] = None,
+                 user=None) -> list:
     """``BulkEntry`` list for every ranked student in term/session.
 
     Students with a teacher-approved comment get an approved workflow;
@@ -710,7 +728,8 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
     term = normalise_term(term)
     session = normalise_session(session)
     results = ranked_results(
-        term, school_class_id=school_class_id, config=config, session=session
+        term, school_class_id=school_class_id, config=config, session=session,
+        user=user,
     )
     db_by_student_id = {
         s.student_id: s
@@ -758,6 +777,20 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
             workflow = CommentWorkflow(result)
             workflow.status = "pending"
             workflow.approved_text = None
+        entry_kwargs = {}
+        # v1.1: explicit secret-derived verification code per entry,
+        # when the core BulkEntry accepts one (it does from v1.1).
+        import dataclasses
+
+        if dataclasses.is_dataclass(BulkEntry) and "verification_code" in {
+            f.name for f in dataclasses.fields(BulkEntry)
+        }:
+            try:
+                entry_kwargs["verification_code"] = report_verification_code(
+                    result, term, session
+                )
+            except ImportError:
+                entry_kwargs = {}
         entries.append(BulkEntry(
             result, workflow,
             scores=raw_scores.get(db_student.pk) if db_student else None,
@@ -765,6 +798,7 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
                 report_extras(db_student, term, session)
                 if db_student else None
             ),
+            **entry_kwargs,
         ))
     return entries
 
@@ -772,7 +806,7 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
 def build_bulk_zip(term: Optional[str] = None, session: Optional[str] = "",
                    school_class_id=None, school_name: str = "",
                    config: Optional[GradingConfig] = None,
-                   branding=None, layout=None):
+                   branding=None, layout=None, user=None):
     """Return ``(zip_bytes, manifest)`` of approved-only report PDFs.
 
     Branding/layout default to the school's effective branding/layout
@@ -789,7 +823,8 @@ def build_bulk_zip(term: Optional[str] = None, session: Optional[str] = "",
     if layout is None:
         layout = effective_layout()
     entries = bulk_entries(
-        term, session=session, school_class_id=school_class_id, config=config
+        term, session=session, school_class_id=school_class_id, config=config,
+        user=user,
     )
     kwargs = {
         "school_name": school_name or branding.name,
@@ -800,6 +835,14 @@ def build_bulk_zip(term: Optional[str] = None, session: Optional[str] = "",
         kwargs["branding"] = branding
     if "layout" in params:
         kwargs["layout"] = layout
+    if "verification_secret" in params:
+        # v1.1: printed codes are derived with the school secret
+        # (EDUASSESS_VERIFICATION_SECRET or SECRET_KEY), matching the
+        # single-report and guardian codes. Per-entry explicit codes
+        # set in bulk_entries carry the same derivation.
+        kwargs["verification_secret"] = verification_secret()
+    if "session" in params:
+        kwargs["session"] = normalise_session(session)
     return build_bulk_report_zip(entries, **kwargs)
 
 
@@ -1141,7 +1184,7 @@ def finalize_promotion(decision_row, user, override_decision: Optional[str] = No
 
 
 def promotion_list(term: Optional[str] = None, session: Optional[str] = "",
-                   school_class_id=None) -> list:
+                   school_class_id=None, user=None) -> list:
     """Stored promotion decisions for a period, as JSON-ready dicts."""
     from .models import PromotionDecision
 
@@ -1154,6 +1197,10 @@ def promotion_list(term: Optional[str] = None, session: Optional[str] = "",
     )
     if school_class_id:
         rows = rows.filter(student__school_class_id=school_class_id)
+    if teacher_scope_applies(user):
+        rows = rows.filter(
+            student__school_class_id__in=assigned_class_ids(user)
+        )
     return [
         {
             "student_id": row.student.student_id,
@@ -1619,7 +1666,7 @@ def _grade_distribution(results) -> dict:
     return dict(sorted(counts.items()))
 
 
-def dashboard_data(term=None, session="") -> dict:
+def dashboard_data(term=None, session="", user=None) -> dict:
     """Staff dashboard aggregates for one term/session.
 
     Counts and analytics are computed from real rows/core results;
@@ -1630,7 +1677,17 @@ def dashboard_data(term=None, session="") -> dict:
 
     term = normalise_term(term)
     session = normalise_session(session)
-    results = ranked_results(term, session=session)
+    results = ranked_results(term, session=session, user=user)
+    scoped = teacher_scope_applies(user)
+    class_ids = assigned_class_ids(user) if scoped else None
+    audit_qs = AuditLog.objects.select_related("actor")
+    if scoped:
+        from django.db.models import Q as _Q
+
+        audit_qs = audit_qs.filter(
+            _Q(student__school_class_id__in=class_ids)
+            | _Q(actor_id=getattr(user, "pk", None))
+        )
     recent_audit = [
         {
             "action": entry.action,
@@ -1641,20 +1698,32 @@ def dashboard_data(term=None, session="") -> dict:
             "detail": entry.detail,
             "created_at": entry.created_at.isoformat(),
         }
-        for entry in AuditLog.objects.select_related("actor")
-        .order_by("-created_at", "-id")[:10]
+        for entry in audit_qs.order_by("-created_at", "-id")[:10]
     ]
+    classes_qs = SchoolClass.objects.all()
+    students_qs = Student.objects.filter(is_active=True)
+    pending_qs = CommentApproval.objects.filter(
+        term=term, session=session, status=STATUS_PENDING
+    )
+    approved_qs = CommentApproval.objects.filter(
+        term=term, session=session, status__in=PRINTABLE_STATUSES
+    )
+    if scoped:
+        classes_qs = classes_qs.filter(pk__in=class_ids)
+        students_qs = students_qs.filter(school_class_id__in=class_ids)
+        pending_qs = pending_qs.filter(
+            student__school_class_id__in=class_ids
+        )
+        approved_qs = approved_qs.filter(
+            student__school_class_id__in=class_ids
+        )
     return {
         "term": term,
         "session": session,
-        "class_count": SchoolClass.objects.count(),
-        "student_count": Student.objects.filter(is_active=True).count(),
-        "pending_approvals": CommentApproval.objects.filter(
-            term=term, session=session, status=STATUS_PENDING
-        ).count(),
-        "approved_comments": CommentApproval.objects.filter(
-            term=term, session=session, status__in=PRINTABLE_STATUSES
-        ).count(),
+        "class_count": classes_qs.count(),
+        "student_count": students_qs.count(),
+        "pending_approvals": pending_qs.count(),
+        "approved_comments": approved_qs.count(),
         "ai_usage": ai_usage_summary(),
         "recent_audit": recent_audit,
         "subject_analytics": get_subject_analytics(results),
@@ -2392,6 +2461,10 @@ BACKUP_EXCLUDED = [
 BACKUP_SECTIONS = (
     "classes", "subjects", "students", "scores", "comment_approvals",
     "attendance", "domain_ratings", "remarks", "promotions",
+    # v1.1 teacher assignments (username + class/subject natural
+    # keys; no passwords -- restore links only to users that already
+    # exist). Old backups without this section still restore.
+    "teacher_assignments",
     "school_settings", "audit",
 )
 
@@ -2414,7 +2487,7 @@ def export_backup(include_audit: bool = True) -> dict:
     from .models import (
         Attendance, AuditLog, CommentApproval, DomainRating,
         PromotionDecision, Remark, SchoolClass, SchoolSettings, Score,
-        Student, Subject,
+        Student, Subject, TeacherAssignment,
     )
 
     settings_row = SchoolSettings.objects.order_by("pk").first()
@@ -2526,6 +2599,19 @@ def export_backup(include_audit: bool = True) -> dict:
                 "finalized_at": _iso_or_none(row.finalized_at),
             }
             for row in PromotionDecision.objects.select_related("student")
+        ],
+        "teacher_assignments": [
+            {
+                "username": _actor_label(row.user),
+                "class_name": row.school_class.name,
+                "class_academic_year": row.school_class.academic_year,
+                "subject_name": (
+                    row.subject.name if row.subject_id else None
+                ),
+            }
+            for row in TeacherAssignment.objects.select_related(
+                "user", "school_class", "subject"
+            )
         ],
         "school_settings": (
             {
@@ -2659,7 +2745,7 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from .models import (
         Attendance, AuditLog, CommentApproval, DomainRating,
         PromotionDecision, Remark, SchoolClass, SchoolSettings, Score,
-        Student, Subject,
+        Student, Subject, TeacherAssignment,
     )
 
     report = {
@@ -2731,6 +2817,14 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
             (sid, term, session)
             for sid, term, session in PromotionDecision.objects.values_list(
                 "student__student_id", "term", "session"
+            )
+        },
+        "teacher_assignments": {
+            (username, class_name, year, subject_name or "")
+            for username, class_name, year, subject_name in
+            TeacherAssignment.objects.values_list(
+                "user__username", "school_class__name",
+                "school_class__academic_year", "subject__name",
             )
         },
         "audit": {
@@ -3105,6 +3199,58 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                         "finalized": finalized,
                         "finalized_at": finalized_at,
                     },
+                )
+        # -- teacher assignments (v1.1; absent in old backups) -------
+        for index, record in enumerate(records("teacher_assignments")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                username = _backup_str(record, "username")
+                class_name = _backup_str(record, "class_name")
+                class_year = _backup_str(record, "class_academic_year")
+                subject_name = _backup_str(record, "subject_name")
+                if not username or not class_name:
+                    raise ValueError("username and class_name are required")
+                if (class_name, class_year) not in known["classes"]:
+                    raise ValueError(
+                        f"class {class_name!r} ({class_year!r}) is not "
+                        "in the backup or the database"
+                    )
+                if subject_name and subject_name not in known["subjects"]:
+                    raise ValueError(f"unknown subject {subject_name!r}")
+                from django.contrib.auth import get_user_model
+
+                user = get_user_model().objects.filter(
+                    username=username
+                ).first()
+                if user is None:
+                    # Backups carry no user accounts/passwords, so an
+                    # assignment can only re-link to an existing user.
+                    raise ValueError(
+                        f"user {username!r} does not exist in this "
+                        "installation; create the account first, then "
+                        "restore again"
+                    )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"teacher_assignments[{index}]: {exc}"
+                )
+                continue
+            note(
+                "teacher_assignments",
+                (username, class_name, class_year, subject_name),
+                dict(record), index,
+            )
+            if not dry_run:
+                TeacherAssignment.objects.get_or_create(
+                    user=user,
+                    school_class=SchoolClass.objects.get(
+                        name=class_name, academic_year=class_year
+                    ),
+                    subject=(
+                        Subject.objects.get(name=subject_name)
+                        if subject_name else None
+                    ),
                 )
         # -- school settings -------------------------------------------
         settings_record = payload.get("school_settings")
@@ -3822,13 +3968,20 @@ def _cached_period(kind, term, session, school_class_id, builder,
 
 
 def cached_broadsheet(term=None, session="", school_class_id=None,
-                      cache=None) -> dict:
+                      cache=None, user=None) -> dict:
     """Broadsheet dict for a period/cohort, cached by versioned key.
 
     Invalidated by :func:`bump_cache_version` on score
     save/import/grid-save/backup-restore/settings-save (see the v0.8
     header comment). ``cache`` is injectable for tests.
     """
+    if teacher_scope_applies(user):
+        # Never serve/store a scoped cohort in the shared cache: the
+        # cache key does not know whose assignments produced it.
+        return get_broadsheet(ranked_results(
+            term, school_class_id=school_class_id, session=session,
+            user=user,
+        ))
     return _cached_period(
         "broadsheet", term, session, school_class_id,
         lambda t, s, class_id: get_broadsheet(
@@ -3839,9 +3992,14 @@ def cached_broadsheet(term=None, session="", school_class_id=None,
 
 
 def cached_subject_analytics(term=None, session="", school_class_id=None,
-                             cache=None) -> dict:
+                             cache=None, user=None) -> dict:
     """Subject-analytics dict for a period/cohort, cached like the
     broadsheet (same invalidation)."""
+    if teacher_scope_applies(user):
+        return get_subject_analytics(ranked_results(
+            term, school_class_id=school_class_id, session=session,
+            user=user,
+        ))
     return _cached_period(
         "analytics", term, session, school_class_id,
         lambda t, s, class_id: get_subject_analytics(
@@ -3849,3 +4007,565 @@ def cached_subject_analytics(term=None, session="", school_class_id=None,
         ),
         cache=cache,
     )
+
+
+# ---------------------------------------------------------------------------
+# v1.1: teacher scope, template comments, bulk generation, verification
+# ---------------------------------------------------------------------------
+#
+# Teacher scope (opt-in): with ``EDUASSESS_ENFORCE_TEACHER_SCOPE``
+# unset/False (the default) every helper below allows everything and
+# behaviour is exactly the pre-v1.1 behaviour. With it on, a
+# non-exempt staff user only sees/acts on classes they are assigned
+# to (``TeacherAssignment`` rows, managed in the admin); a subject
+# assignment additionally limits score-grid entry and imports to that
+# subject, while a whole-class assignment (subject blank) covers all
+# subjects. Superusers and approver-group members are exempt.
+# API-key-only requests are unaffected: they carry no staff user, so
+# the views pass ``user=None`` for them and these helpers allow --
+# a key's read/generate scope remains its only limit, as before.
+# Hosts that need per-key class scoping should not issue keys while
+# enforcement is on, or must gate at their own layer.
+#
+# Template comments are deterministic, provider-labelled
+# ``"template"``, never counted as AI calls, and pending until a
+# teacher approves them -- the same gate as AI suggestions.
+#
+# Verification codes are derived by the core
+# (``eduassess.verification``) from the result and a secret: the
+# ``EDUASSESS_VERIFICATION_SECRET`` setting when set, else Django's
+# ``SECRET_KEY``. The code is printed on report cards; staff verify a
+# presented code match/no-match only. Codes are never stored or
+# written to the audit log.
+
+COMMENT_SOURCE_AI = "ai"
+COMMENT_SOURCE_TEMPLATE = "template"
+COMMENT_SOURCES = (COMMENT_SOURCE_AI, COMMENT_SOURCE_TEMPLATE)
+
+
+def teacher_scope_enabled() -> bool:
+    """Setting ``EDUASSESS_ENFORCE_TEACHER_SCOPE`` (default False)."""
+    return bool(_setting("EDUASSESS_ENFORCE_TEACHER_SCOPE", False))
+
+
+def user_is_scope_exempt(user) -> bool:
+    """Superusers and approver-group members are never scope-limited."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    return bool(getattr(user, "is_superuser", False)) or is_approver(user)
+
+
+def teacher_scope_applies(user) -> bool:
+    """True when enforcement is on and ``user`` is a limited staff user.
+
+    ``None`` and string actors (system jobs, API-key labels) never
+    have scope applied; neither do exempt users. With enforcement
+    off this is always False.
+    """
+    if not teacher_scope_enabled():
+        return False
+    if user is None or isinstance(user, str):
+        return False
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if not getattr(user, "pk", None):
+        return False
+    return not user_is_scope_exempt(user)
+
+
+def assigned_class_ids(user) -> set:
+    """Class pks the user is assigned to (any subject or whole class)."""
+    if user is None or isinstance(user, str) or not getattr(user, "pk", None):
+        return set()
+    from .models import TeacherAssignment
+
+    return set(
+        TeacherAssignment.objects.filter(user_id=user.pk)
+        .values_list("school_class_id", flat=True)
+    )
+
+
+def can_access_class(user, class_id) -> bool:
+    """True if the user may access the class (or scope does not apply)."""
+    if not teacher_scope_applies(user):
+        return True
+    if class_id is None:
+        return False
+    try:
+        class_id = int(class_id)
+    except (TypeError, ValueError):
+        return False
+    return class_id in assigned_class_ids(user)
+
+
+def can_access_student(user, student) -> bool:
+    """True if the user may access the student (object or pk)."""
+    if not teacher_scope_applies(user):
+        return True
+    class_id = getattr(student, "school_class_id", None)
+    if class_id is None and isinstance(student, int):
+        from .models import Student
+
+        class_id = (
+            Student.objects.filter(pk=student)
+            .values_list("school_class_id", flat=True)
+            .first()
+        )
+    return can_access_class(user, class_id)
+
+
+def can_access_subject(user, class_id, subject=None) -> bool:
+    """True if the user may work on ``subject`` in the class.
+
+    ``subject`` may be a Subject row, a subject pk, a subject name,
+    or ``None`` (class-level access). A whole-class assignment
+    covers every subject; a subject assignment covers only itself.
+    """
+    if not teacher_scope_applies(user):
+        return True
+    if class_id is None:
+        return False
+    from .models import TeacherAssignment
+
+    assignments = TeacherAssignment.objects.filter(
+        user_id=user.pk, school_class_id=class_id
+    )
+    if subject is None:
+        return assignments.exists()
+    if assignments.filter(subject__isnull=True).exists():
+        return True
+    subject_id = getattr(subject, "pk", None)
+    if subject_id is not None:
+        return assignments.filter(subject_id=subject_id).exists()
+    if isinstance(subject, int) or (
+        isinstance(subject, str) and subject.isdigit()
+    ):
+        return assignments.filter(subject_id=int(subject)).exists()
+    return assignments.filter(subject__name=str(subject)).exists()
+
+
+def scoped_students_qs(user, queryset=None):
+    """Student queryset limited to assigned classes when scope applies."""
+    from .models import Student
+
+    qs = Student.objects.all() if queryset is None else queryset
+    if teacher_scope_applies(user):
+        qs = qs.filter(school_class_id__in=assigned_class_ids(user))
+    return qs
+
+
+def scoped_classes_qs(user, queryset=None):
+    """SchoolClass queryset limited to assigned classes when scoped."""
+    from .models import SchoolClass
+
+    qs = SchoolClass.objects.all() if queryset is None else queryset
+    if teacher_scope_applies(user):
+        qs = qs.filter(pk__in=assigned_class_ids(user))
+    return qs
+
+
+def validate_import_scope(core_students, actor, term=None, session=""):
+    """Raise ValueError if an import touches unassigned class/subject.
+
+    Called by :func:`import_core_students` before any write, so a
+    rejected import imports nothing. No-op unless enforcement is on
+    and ``actor`` is a non-exempt staff user. A row naming a class
+    that does not exist yet is unassigned by definition (scoped
+    teachers cannot create classes by importing), as is a row with
+    no class, a row for a subject the teacher is not assigned to in
+    that class, and a row that would move an existing student out
+    of a class the teacher cannot access.
+    """
+    if not teacher_scope_applies(actor):
+        return
+    from .models import SchoolClass, Student
+
+    fallback_term = normalise_term(term)
+    fallback_session = normalise_session(session)
+    errors = []
+    for core_student in core_students:
+        session_label = normalise_session(
+            getattr(core_student, "session", "") or fallback_session
+        )
+        class_name = (core_student.class_name or "").strip()
+        school_class = None
+        if class_name:
+            school_class = SchoolClass.objects.filter(
+                name=class_name, academic_year=session_label
+            ).first()
+        if school_class is None or not can_access_class(
+            actor, school_class.pk if school_class else None
+        ):
+            errors.append(
+                f"student {core_student.student_id}: class "
+                f"{class_name or '(none)'!r} is not assigned to you"
+            )
+            continue
+        existing = Student.objects.filter(
+            student_id=core_student.student_id
+        ).first()
+        if (
+            existing is not None
+            and existing.school_class_id is not None
+            and existing.school_class_id != school_class.pk
+            and not can_access_class(actor, existing.school_class_id)
+        ):
+            errors.append(
+                f"student {core_student.student_id}: already in a "
+                "class that is not assigned to you"
+            )
+            continue
+        for score in core_student.scores:
+            if not can_access_subject(actor, school_class.pk, score.subject):
+                errors.append(
+                    f"student {core_student.student_id}: subject "
+                    f"{score.subject!r} in class {class_name!r} is "
+                    "not assigned to you"
+                )
+    if errors:
+        shown = "; ".join(errors[:10])
+        extra = (
+            f" (and {len(errors) - 10} more)" if len(errors) > 10 else ""
+        )
+        raise ValueError(
+            "Import rejected by teacher scope -- nothing was "
+            f"imported. {shown}{extra}. Ask an approver to assign "
+            "the class/subject or to run the import."
+        )
+
+
+# --- Template comments -------------------------------------------------------
+
+def comment_templates_from_settings():
+    """Core ``CommentTemplates`` from ``EDUASSESS_COMMENT_TEMPLATES``.
+
+    The setting is a dict with any of ``excellent`` / ``good`` /
+    ``developing`` / ``needs_support`` template strings; missing
+    bands keep the core defaults. Unknown keys, non-string/empty
+    values, or templates the core rejects raise ``ValueError`` with
+    a clear message -- misconfiguration is loud, never silently
+    ignored. Unset setting returns the core defaults.
+    """
+    from eduassess.comment_templates import (
+        DEFAULT_COMMENT_TEMPLATES, CommentTemplates,
+    )
+
+    configured = _setting("EDUASSESS_COMMENT_TEMPLATES", None)
+    if configured is None:
+        return DEFAULT_COMMENT_TEMPLATES
+    if not isinstance(configured, Mapping):
+        raise ValueError(
+            "EDUASSESS_COMMENT_TEMPLATES must be a dict with keys "
+            "excellent/good/developing/needs_support"
+        )
+    allowed = ("excellent", "good", "developing", "needs_support")
+    unknown = sorted(set(configured) - set(allowed))
+    if unknown:
+        raise ValueError(
+            "EDUASSESS_COMMENT_TEMPLATES has unknown key(s) "
+            f"{unknown}; allowed keys are {list(allowed)}"
+        )
+    values = {}
+    for key in allowed:
+        if key in configured:
+            value = configured[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"EDUASSESS_COMMENT_TEMPLATES[{key!r}] must be a "
+                    "non-empty template string"
+                )
+            values[key] = value
+        else:
+            values[key] = getattr(DEFAULT_COMMENT_TEMPLATES, key)
+    try:
+        return CommentTemplates(**values)
+    except Exception as exc:
+        raise ValueError(
+            f"EDUASSESS_COMMENT_TEMPLATES is invalid: {exc}"
+        ) from exc
+
+
+def create_template_comment_suggestion(db_student, term=None, session="",
+                                       actor=None, templates=None,
+                                       config=None, style=None,
+                                       language=None):
+    """Create a pending template comment suggestion (no AI call).
+
+    Provider is recorded as ``"template"`` with the core template
+    version as ``prompt_version`` and no usage. Works when no AI
+    provider is configured. Never auto-approved: a teacher must
+    still approve/edit/reject it before it can print.
+    """
+    from eduassess.comment_templates import (
+        TEMPLATE_PROVIDER, generate_template_comment,
+    )
+
+    from .models import CommentApproval
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    if templates is None:
+        templates = comment_templates_from_settings()
+    style, language = ai_comment_options(style, language)
+    result = result_for_student(db_student, term, config, session=session)
+    generated = generate_template_comment(result, templates=templates)
+    text = (generated.comment or "").strip()
+    if not text:
+        raise ValueError("template comment generation produced no text")
+    # Carry strengths/next steps when the core returns them separately
+    # and they are not already part of the comment text.
+    for label, value in (
+        ("Strengths", getattr(generated, "strengths", "")),
+        ("Next steps", getattr(generated, "next_steps", "")),
+    ):
+        value = (value or "").strip() if isinstance(value, str) else ""
+        if value and value not in text:
+            text = f"{text}\n{label}: {value}"
+    approval = CommentApproval.objects.create(
+        student=db_student,
+        term=term,
+        session=session,
+        suggestion_text=text,
+        status=CommentApproval.Status.PENDING,
+        provider=getattr(generated, "provider", None) or TEMPLATE_PROVIDER,
+        prompt_version=getattr(generated, "template_version", "") or "",
+        style=style,
+        language=language,
+        generated_by=actor if getattr(actor, "pk", None) else None,
+    )
+    _write_audit(
+        "comment_suggested",
+        actor=actor,
+        student=db_student,
+        comment_approval=approval,
+        detail=(
+            "Template-generated comment (not AI). "
+            f"Template: {approval.prompt_version}. "
+            f"Band: {getattr(generated, 'band', '')}. "
+            f"Style: {style}. Language: {language}. "
+            "Awaiting teacher decision."
+        ),
+    )
+    return approval
+
+
+# --- Bulk comment generation -------------------------------------------------
+
+def bulk_generate_comments(school_class_id, term, session="", actor=None,
+                           provider=None, source=COMMENT_SOURCE_AI,
+                           dry_run=False, style=None, language=None) -> dict:
+    """Generate pending suggestions for a whole class, idempotently.
+
+    Eligible students are active, in the class, have scores in the
+    period, and have no pending/approved/edited comment for the
+    period (a rejected comment does not block regeneration).
+    Everyone else is reported in ``skipped`` with a reason, so
+    re-running generates nothing twice. ``source="ai"`` reuses
+    :func:`create_comment_suggestion` per student (monthly cap
+    respected; mock exempt as there) and records per-student
+    failures without stopping the batch -- except a hit monthly
+    cap, which stops the batch with the remaining eligible students
+    recorded as failed with the cap code. ``source="template"``
+    needs no AI provider. ``dry_run=True`` writes nothing (no
+    approvals, no audit) and reports ``would_generate``.
+
+    Nothing is ever auto-approved. When ``actor`` is a staff user
+    and teacher-scope enforcement is on, an unassigned class raises
+    ``PermissionError``. Returns a JSON-ready report dict.
+    """
+    from .models import CommentApproval, SchoolClass, Student
+
+    source = (source or COMMENT_SOURCE_AI).strip().lower()
+    if source not in COMMENT_SOURCES:
+        raise ValueError(
+            f"source must be one of {list(COMMENT_SOURCES)}, got {source!r}"
+        )
+    term = normalise_term(term)
+    session = normalise_session(session)
+    school_class = SchoolClass.objects.filter(pk=school_class_id).first()
+    if school_class is None:
+        raise ValueError(f"school class {school_class_id!r} not found")
+    if teacher_scope_applies(actor) and not can_access_class(
+        actor, school_class.pk
+    ):
+        raise PermissionError(
+            "teacher scope: this class is not assigned to you"
+        )
+
+    students = list(
+        Student.objects.filter(school_class=school_class)
+        .order_by("full_name", "student_id")
+    )
+    with_scores = set(
+        Student.objects.filter(
+            school_class=school_class,
+            scores__term=term, scores__session=session,
+        ).values_list("pk", flat=True)
+    )
+    blocking = {}
+    for approval in CommentApproval.objects.filter(
+        student__in=students, term=term, session=session,
+        status__in=(
+            CommentApproval.Status.PENDING,
+            CommentApproval.Status.APPROVED,
+            CommentApproval.Status.EDITED,
+        ),
+    ).order_by("-created_at", "-id"):
+        blocking.setdefault(approval.student_id, approval.status)
+
+    eligible = []
+    skipped = []
+    for student in students:
+        if not student.is_active:
+            skipped.append({
+                "student_id": student.student_id,
+                "reason": "inactive student",
+            })
+        elif student.pk not in with_scores:
+            skipped.append({
+                "student_id": student.student_id,
+                "reason": "no scores for this period",
+            })
+        elif student.pk in blocking:
+            skipped.append({
+                "student_id": student.student_id,
+                "reason": (
+                    f"existing {blocking[student.pk]} comment "
+                    "for this period"
+                ),
+            })
+        else:
+            eligible.append(student)
+
+    generated = []
+    failed = []
+    if not dry_run:
+        cap_error = None
+        for student in eligible:
+            if cap_error is not None:
+                failed.append({
+                    "student_id": student.student_id,
+                    "error": str(cap_error),
+                    "code": getattr(cap_error, "code", "monthly_cap_exceeded"),
+                })
+                continue
+            try:
+                if source == COMMENT_SOURCE_TEMPLATE:
+                    create_template_comment_suggestion(
+                        student, term=term, session=session, actor=actor,
+                        style=style, language=language,
+                    )
+                else:
+                    create_comment_suggestion(
+                        student, term=term, actor=actor,
+                        provider=provider, session=session,
+                        style=style, language=language,
+                    )
+            except AIError as exc:
+                failed.append({
+                    "student_id": student.student_id,
+                    "error": str(exc),
+                    "code": getattr(exc, "code", "ai_error"),
+                })
+                if getattr(exc, "code", "") == "monthly_cap_exceeded":
+                    cap_error = exc
+            except ValueError as exc:
+                failed.append({
+                    "student_id": student.student_id,
+                    "error": str(exc),
+                })
+            else:
+                generated.append(student.student_id)
+        _write_audit(
+            "bulk_comments_generated",
+            actor=actor,
+            detail=(
+                f"Bulk {source} comment generation for class "
+                f"{school_class} ({session} {term}): "
+                f"{len(generated)} generated (pending teacher "
+                f"approval), {len(skipped)} skipped, "
+                f"{len(failed)} failed. Nothing auto-approved."
+            ),
+        )
+
+    would_generate = (
+        [s.student_id for s in eligible] if dry_run else []
+    )
+    return {
+        "class_id": school_class.pk,
+        "class_name": str(school_class),
+        "term": term,
+        "session": session,
+        "source": source,
+        "dry_run": bool(dry_run),
+        "eligible": len(eligible),
+        "eligible_student_ids": [s.student_id for s in eligible],
+        "generated": generated,
+        "would_generate": would_generate,
+        "skipped": skipped,
+        "failed": failed,
+        "counts": {
+            "eligible": len(eligible),
+            "generated": len(generated),
+            "would_generate": len(would_generate),
+            "skipped": len(skipped),
+            "failed": len(failed),
+        },
+    }
+
+
+# --- Report verification codes ----------------------------------------------
+
+def verification_secret():
+    """Secret for verification codes (setting, else ``SECRET_KEY``)."""
+    secret = _setting("EDUASSESS_VERIFICATION_SECRET", None)
+    if secret:
+        return secret
+    return _setting("SECRET_KEY", None)
+
+
+def report_verification_code(result, term=None, session=""):
+    """Printed verification code for a core result (secret-derived)."""
+    from eduassess.verification import verification_code_for_result
+
+    return verification_code_for_result(
+        result,
+        term=normalise_term(term) if term else None,
+        session=normalise_session(session) or None,
+        secret=verification_secret(),
+    )
+
+
+def audit_verification_attempt(actor, student, term, session, match):
+    """Audit a verify attempt; the code value is never recorded."""
+    _write_audit(
+        "report_verification",
+        actor=actor,
+        student=student,
+        detail=(
+            f"Verification code check for {normalise_session(session)} "
+            f"{normalise_term(term)}: "
+            f"{'match' if match else 'no match'}."
+        ),
+    )
+
+
+def verify_report_code_for_student(db_student, code, term=None,
+                                   session="", actor=None) -> bool:
+    """True when ``code`` matches the student's report for the period.
+
+    Match/no-match only; the attempt is audited without the code.
+    """
+    from eduassess.verification import verify_report_code
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    result = result_for_student(db_student, term, session=session)
+    match = bool(verify_report_code(
+        result, code or "",
+        term=term,
+        session=session or None,
+        secret=verification_secret(),
+    ))
+    audit_verification_attempt(actor, db_student, term, session, match)
+    return match

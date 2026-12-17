@@ -39,6 +39,7 @@ from .branding import (
 from .gradebook import StudentResult
 from .domains import DOMAINS, ReportCardExtras
 from .models import SubjectScore
+from .verification import _resolve_printed_code
 
 _PAGE_W, _PAGE_H = 595, 842  # A4 in points
 _LEFT, _RIGHT = 48, 547
@@ -211,6 +212,7 @@ def render_report_card_pdf(
     extras: ReportCardExtras | None = None,
     branding: SchoolBranding | dict | None = None,
     layout: ReportLayout | dict | None = None,
+    verification_code: str | bool | None = None,
 ) -> bytes:
     """Render one student's report card as PDF bytes.
 
@@ -229,8 +231,18 @@ def render_report_card_pdf(
     ``school_name``. The logo URL is ignored -- no image is fetched.
     ``layout`` (a :class:`~eduassess.branding.ReportLayout` or dict)
     gates the domains/attendance/remarks/promotion/position sections,
-    adds footer text, and selects compact leading/font sizes. With
-    both omitted the bytes are exactly the historical unbranded card.
+    adds footer text, and selects compact leading/font sizes.
+
+    ``verification_code`` controls the printed verification line (see
+    :mod:`eduassess.verification`), with the same semantics as the
+    HTML renderer: ``None`` (the default) auto-computes the
+    unsecreted code -- bound to the printed ``term`` when one is
+    given, else the result's term -- and prints
+    ``Verification code: EA-...``; an explicit string is printed as
+    given (use that for a secreted code); ``False`` or ``""``
+    disables the line. With ``verification_code=""`` and no
+    branding/layout the bytes are exactly the historical unbranded
+    card.
     """
     if comment is not None and workflow is not None:
         raise ValueError("pass the comment workflow once, not as both "
@@ -248,6 +260,11 @@ def render_report_card_pdf(
 
     branding = coerce_branding(branding)
     effective_layout = coerce_layout(layout) or DEFAULT_LAYOUT
+    # Auto-computed codes bind to the term actually printed.
+    printed_code = _resolve_printed_code(
+        result, verification_code,
+        term=term or None,
+    )
     raw = {s.subject: s for s in scores} if scores else {}
 
     doc = _Layout(compact=effective_layout.is_compact)
@@ -308,6 +325,10 @@ def render_report_card_pdf(
 
     if extras is not None and not extras.is_empty:
         _extras_pdf(doc, extras, effective_layout)
+
+    if printed_code:
+        doc.gap(6)
+        doc.line(f"Verification code: {printed_code}", dy=16)
 
     if effective_layout.footer_text:
         doc.gap(6)
