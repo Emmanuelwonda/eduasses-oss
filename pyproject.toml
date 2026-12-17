@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eduassess-oss"
-version = "0.9.0"
+dynamic = ["version"]
 description = "Open-source AI assessment and gradebook toolkit with teacher-approved AI report comments"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,7 +15,8 @@ keywords = [
     "assessment", "west-africa", "schools",
 ]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
+    "License :: OSI Approved :: Apache Software License",
     "Environment :: Web Environment",
     "Framework :: Django",
     "Framework :: Django :: 5",
@@ -41,6 +42,9 @@ Homepage = "https://github.com/Emmanuelwonda/eduasses-oss"
 Repository = "https://github.com/Emmanuelwonda/eduasses-oss"
 Issues = "https://github.com/Emmanuelwonda/eduasses-oss/issues"
 Changelog = "https://github.com/Emmanuelwonda/eduasses-oss/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "eduassess.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["eduassess*"]

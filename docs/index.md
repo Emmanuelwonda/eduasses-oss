@@ -1,0 +1,75 @@
+# Documentation index
+
+EduAssess OSS v1.0.0 is a code/API stability release. It is built and
+tested with synthetic data only, has no live school users yet, and the
+AI comment feature defaults to a labelled mock provider — see the
+[FAQ](../FAQ.md) for the honest status in plain language.
+
+## Getting started
+
+- [Quickstart](quickstart.md) — install, demo/eval, CSV format,
+  Python API, PDF report cards, configuration.
+- [Examples](../examples/README.md) — synthetic CSV, runnable Django
+  demo, and CLI examples.
+- [FAQ](../FAQ.md) — mock vs real AI provider, users/pilot status,
+  grading presets, notifications, and other common questions.
+
+## Core features
+
+- [Broadsheet & analytics](broadsheet-and-analytics.md) —
+  term/session, class broadsheet, subject analytics, student
+  progress, bulk report-card ZIP.
+- [Report-card domains](report-card-domains.md) — attendance,
+  affective/psychomotor ratings, remarks, promotion rules,
+  transcripts, CSV dry run, role groups.
+- [Data portability](data-portability.md) — Excel (.xlsx)
+  import/export, backup/restore, audit viewer, school settings.
+
+## AI comments
+
+- [AI safety](ai-safety.md) — teacher-approval gate, PII-free
+  provider payload, invented-score rejection, audit trail, and the
+  limits of the synthetic/mock evaluation harness.
+- [AI provider setup](ai-provider-setup.md) — `EDUASSESS_AI_*`
+  environment variables, error codes, timeout/retries, monthly cap,
+  usage/cost accounting, privacy checklist.
+
+## Django layer
+
+- [Django integration](django.md) — installing `eduassess_django`,
+  URLs, admin, views, permissions, settings.
+- [JSON API](api.md) — staff-authenticated results, broadsheet,
+  analytics, transcript, promotions, and AI-usage endpoints.
+- [Guardian access](guardian-access.md) — signed, expiring,
+  revocable guardian report links, staff dashboard, API keys, and
+  the recorded-only notification outbox.
+- [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
+  table, HTTPS and guardian-link notes, backups.
+
+## Privacy, localisation, and releases
+
+- [Privacy & retention](privacy-and-retention.md) — data inventory,
+  PII-to-AI invariant, retention/purge, upload limits, log
+  redaction, dependency policy.
+- [Localisation](localisation.md) — current English-only status and
+  how translations can be contributed (issue #5).
+- [API stability](api-stability.md) — what v1.0.0 promises about the
+  public code/API surface and what may still change.
+- [Release notes for v1.0.0](release-notes-1.0.0.md) — what the
+  1.0.0 stability release contains and what remains post-1.0.
+- [Releasing](releasing.md) — maintainer checklist: verify, build
+  sdist/wheel, tag, GitHub release, PyPI when ready.
+
+## Project
+
+- [README](../README.md) — overview and honest status.
+- [Roadmap](../ROADMAP.md) — what v1.0.0 means and the post-1.0
+  work that remains (real-provider evaluation, pilot feedback, CI,
+  PyPI decision, translations, sourced presets, notification
+  sending, Docker CI build).
+- [Contributing](../CONTRIBUTING.md) — dev setup, tests, and the
+  synthetic-data-only rule.
+- [Code of conduct](../CODE_OF_CONDUCT.md)
+- [Security policy](../SECURITY.md) — how to report a vulnerability
+  privately.
+- [Changelog](../CHANGELOG.md)

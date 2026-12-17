@@ -5,6 +5,53 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-17
+
+Stable code/API release. v1.0.0 freezes the public surface built
+across v0.1-v0.9 and commits to semantic versioning for it. It is
+not a production-validation claim: there are still no live school
+users or pilot, and the AI evaluation has not yet been run against
+a real provider (mock provider, synthetic data only; issue #4).
+See docs/release-notes-1.0.0.md and ROADMAP.md for what remains.
+
+### Added
+- `docs/api-stability.md`: stable surface (the 56 names in
+  `eduassess.__all__`, the six `eduassess` CLI subcommands with
+  flags/exit codes, Django JSON API endpoint paths and response
+  shapes including the wrapped broadsheet/analytics shapes,
+  `api/health/`, guardian-link shapes, auth error bodies,
+  pagination keys, and `EDUASSESS_*` environment/setting names),
+  experimental/internal surface (underscore names, undocumented
+  module paths, template internals, recorded-only notification
+  outbox, non-English AI/i18n scaffold, AI wording and
+  `PROMPT_VERSION` value), and the semver/deprecation policy
+  (replacement first, at least one minor with a deprecation
+  warning where practical, removal only in the next major;
+  security/bug-fix exemption noted here).
+- Backwards-compatibility tests (`tests/test_v10_compat.py`):
+  frozen `__all__` importability, version single-source
+  assertions, key public-function behaviour, CLI `--help` for the
+  top level and every subcommand, and JSON API endpoint/key pins.
+- `docs/index.md` documentation table of contents, `FAQ.md`
+  (honest status: mock vs real AI, no users yet, example grading
+  presets, recorded-only notifications), `examples/README.md`
+  gallery, `CODE_OF_CONDUCT.md`, refreshed `CONTRIBUTING.md`
+  (dev setup, test/eval commands, synthetic-data-only rule), and
+  `docs/release-notes-1.0.0.md`.
+- `ROADMAP.md` reframed post-1.0: real-provider evaluation (#4),
+  pilot feedback, CI active on GitHub, PyPI decision, sourced
+  presets (#3), localisation (#5), notification sending.
+
+### Changed
+- Version 1.0.0, single-sourced from `eduassess.__version__`
+  (pyproject dynamic version; `eduassess_django.__version__`
+  equality test-enforced). Development Status classifier is now
+  `5 - Production/Stable`; Apache licence classifier added.
+- `SECURITY.md` supported versions: latest 1.0.x.
+- README honest-status block updated to the v1.0.0 stability
+  framing (no users/pilot, mock/synthetic eval, CI possibly
+  inactive, not on PyPI).
+
 ## [0.9.0] - 2026-12-17
 
 ### Added

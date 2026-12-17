@@ -310,7 +310,9 @@ class EvaluationReportTests(unittest.TestCase):
 class PackagingMetadataTests(unittest.TestCase):
     def test_pyproject_complete(self):
         text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        for needle in ('version = "0.9.0"', "classifiers", "keywords",
+        for needle in ('dynamic = ["version"]',
+                       'version = { attr = "eduassess.__version__" }',
+                       "classifiers", "keywords",
                        "[project.urls]", "eduasses-oss",
                        'django = ["Django>=5.0,<6.0"]',
                        "[tool.setuptools.package-data]",
@@ -331,8 +333,8 @@ class PackagingMetadataTests(unittest.TestCase):
     def test_version_consistent(self):
         import eduassess
         import eduassess_django
-        self.assertEqual(eduassess.__version__, "0.9.0")
-        self.assertEqual(eduassess_django.__version__, "0.9.0")
+        self.assertEqual(eduassess.__version__, "1.0.0")
+        self.assertEqual(eduassess_django.__version__, "1.0.0")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## [0.5.0] - 2026-12-17", changelog)
 

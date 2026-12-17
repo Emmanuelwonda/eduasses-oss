@@ -4,13 +4,19 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.9.0). It is built
-> and tested with synthetic data only. It has **no live school users yet**,
-> and the AI comment feature has not been run against a real provider in
-> production. The mock provider is the default for demos and tests.
-> A CI workflow file is present in the repository source
-> (`.github/workflows/ci.yml`); it may not be active on GitHub yet, so
-> do not treat a missing CI badge as a passing one.
+> **Honest status:** v1.0.0 is a **code/API stability** release
+> (see [docs/api-stability.md](docs/api-stability.md) and the
+> [release notes](docs/release-notes-1.0.0.md)) — not a claim of
+> production validation. The project is built and tested with
+> synthetic data only. It has **no live school users and no pilot
+> yet**, and the AI comment feature has not been evaluated against
+> a real provider (issue #4); the evaluation harness result is
+> 24/24 against the labelled **mock** provider, which is the
+> default for demos and tests. A CI workflow file is present in
+> the repository source (`.github/workflows/ci.yml`); it may not
+> be active on GitHub yet, so do not treat a missing CI badge as
+> a passing one. The package is not on PyPI yet. Plain-language
+> version: [FAQ.md](FAQ.md).
 
 ## Why
 
@@ -31,6 +37,20 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.0.0
+
+- **Stable public surface** — the code/API promises in
+  [docs/api-stability.md](docs/api-stability.md); breaking changes
+  after 1.0.0 require a deliberate major-version decision.
+- **Documentation** — [docs index](docs/index.md),
+  [FAQ](FAQ.md), [examples gallery](examples/README.md), and
+  [v1.0.0 release notes](docs/release-notes-1.0.0.md).
+- Everything from v0.9 below, unchanged in scope: still synthetic
+  data only, mock AI provider by default, notifications
+  recorded-only (never sent), grading bands/traits are examples,
+  not national standards. Real-provider evaluation and pilot
+  feedback remain post-1.0 — see [ROADMAP.md](ROADMAP.md).
 
 ## What's in v0.9
 
@@ -246,7 +266,8 @@ print(workflow.approved_text)
 
 CSV import/export is in `eduassess.csv_io`; report cards in
 `eduassess.report` (HTML) and `eduassess.pdf_report` (PDF). See
-`examples/` for a synthetic CSV and [docs/quickstart.md](docs/quickstart.md)
+[examples/README.md](examples/README.md) for a synthetic CSV, the
+Django demo and CLI examples, and [docs/quickstart.md](docs/quickstart.md)
 for the full tour, including the CSV format and PDF example.
 
 ## AI provider configuration
@@ -283,6 +304,14 @@ own provider before trusting it with real comments, and see
 
 ## Documentation
 
+Full table of contents: [docs/index.md](docs/index.md). Common
+questions, honestly answered: [FAQ.md](FAQ.md). Runnable examples:
+[examples/README.md](examples/README.md).
+
+- [API stability](docs/api-stability.md) — what v1.0.0 promises
+  about the public code/API surface.
+- [Release notes for v1.0.0](docs/release-notes-1.0.0.md) — what
+  the stability release contains and what remains post-1.0.
 - [Quickstart](docs/quickstart.md) — install, demo/eval, CSV format,
   Python API, PDF report cards, configuration.
 - [AI safety](docs/ai-safety.md) — teacher gate, PII redaction,
@@ -304,7 +333,13 @@ own provider before trusting it with real comments, and see
 - [Privacy & retention](docs/privacy-and-retention.md) — data
   inventory, PII-to-AI invariant, retention/purge, upload limits,
   log redaction, dependency policy.
-- [Roadmap](ROADMAP.md) — path to v1.0 and honest remaining gaps.
+- [Deployment](docs/deployment.md) — Docker/Render/Railway/VPS,
+  env table, HTTPS/guardian-link notes, backups.
+- [Data portability](docs/data-portability.md) — Excel import/export,
+  backup/restore, audit viewer, school settings.
+- [Localisation](docs/localisation.md) — English-only status;
+  translations wanted (issue #5).
+- [Roadmap](ROADMAP.md) — post-1.0 work and honest remaining gaps.
 - [Releasing](docs/releasing.md) — maintainer checklist: verify,
   build sdist/wheel, tag, GitHub release, PyPI when ready.
 
@@ -327,8 +362,12 @@ own provider before trusting it with real comments, and see
       pagination/search, recorded-only notification outbox
 - [ ] PyPI release (maintainer decision; not yet published)
 - [ ] Localisation (i18n) of comment templates
+- [x] v1.0.0 code/API stability release (validation items above
+      remain post-1.0; see [ROADMAP.md](ROADMAP.md))
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports:
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Questions:
+[FAQ.md](FAQ.md). Security reports:
 [SECURITY.md](SECURITY.md). Licence: [Apache-2.0](LICENSE).
