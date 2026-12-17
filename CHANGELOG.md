@@ -5,6 +5,53 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0–1.5.0 additions. With no exam slots created
+and no dispatch run, behaviour is exactly as before. Still
+synthetic data only, mock AI provider by default, no live school
+users or pilot, and no real-provider evaluation yet (issue #4).
+See docs/timetable-id-cards-email-data-quality.md.
+
+### Added
+- Exam timetable (core `eduassess.timetable`: `ExamSlotInfo`,
+  `detect_clashes`, printable HTML/PDF, zero-dependency; Django
+  `ExamSlot` model, migration `0014`). Staff `exam-timetable/`
+  with class/venue/invigilator clash detection across same-date
+  slots: a clashing slot is not saved silently — warnings render
+  and saving anyway requires explicit confirmation; blocked,
+  confirmed, plain and delete actions are audited. Printable
+  per-class timetable HTML/PDF with branding, teacher-scope
+  respected; guardian portal shows only the child's own class
+  timetable (`portal/students/<pk>/timetable/`).
+- Student ID cards (core `eduassess.id_cards`): printable sheets
+  and PDF per class (`id-cards/`), branding, deterministic
+  `EA-ID-…` checksum code over student ID + class, labelled photo
+  placeholder box (no photo upload), active students only.
+- Email dispatch: `dispatch_outbox` management command, dry-run
+  by default; `--send` dispatches `channel=email`,
+  `status=pending` outbox rows through the host project's Django
+  email backend only (no credentials in the app;
+  `DEFAULT_FROM_EMAIL` sender). Rows are marked `sent`/`sent_at`
+  only on backend success; failures stay pending with
+  `retry_count` incremented and truncated `last_error` recorded.
+  Announcement, SMS/WhatsApp and `not_configured` rows are never
+  dispatched. `--limit` caps a run.
+- Data-quality dashboard: staff `data-quality/` + CSV with
+  count/denominator/percentage and fix links for missing scores
+  per subject, pending-comment ageing buckets, duplicate names
+  within class and duplicate student IDs, attendance register
+  gaps and missing summaries, orphan subject registrations, and
+  expired/revoked guardian links. Read-only; teacher-scope
+  respected; CSV formula-escaped.
+- Additive backup section `exam_slots` (older backups restore
+  unchanged).
+
+### Changed
+- Version 1.6.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.6.x.
+
 ## [1.5.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

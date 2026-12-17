@@ -1,0 +1,123 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Exam timetable" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Exam timetable" %}</h1>
+<p>
+  Schedule exam sittings per class. Adding a slot checks it against
+  every slot already scheduled that day: if it clashes (same class,
+  venue or invigilator overlapping), it is <strong>not</strong> saved
+  until you tick the confirmation box. Confirmed clashes are audited.
+</p>
+
+<form method="get" action="{% url 'eduassess:exam_timetable' %}">
+  <p>
+    <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+    <label>Term <input type="text" name="term" value="{{ term }}"></label>
+    <label>Class
+      <select name="class_id">
+        <option value="">All classes</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Show</button>
+  </p>
+</form>
+
+{% if clash_warnings %}
+<div role="alert">
+  <h2>Clash warnings - slot not saved</h2>
+  <ul>
+    {% for warning in clash_warnings %}<li>{{ warning }}</li>{% endfor %}
+  </ul>
+  <p>Adjust the slot below, or tick &ldquo;Save anyway despite the clash&rdquo; and submit again.</p>
+</div>
+{% endif %}
+
+<h2>Add an exam slot</h2>
+<form method="post" action="{% url 'eduassess:exam_timetable' %}">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="add">
+  <p>
+    <label>Class
+      <select name="class_id" required>
+        <option value="">Choose a class</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}"{% if form.class_id == school_class.pk|stringformat:"s" or school_class.pk == selected_class_id and not form.class_id %} selected{% endif %}>{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Subject
+      <select name="subject_id" required>
+        <option value="">Choose a subject</option>
+        {% for subject in subjects %}
+          <option value="{{ subject.pk }}"{% if form.subject_id == subject.pk|stringformat:"s" %} selected{% endif %}>{{ subject.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </p>
+  <p>
+    <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+    <label>Term <input type="text" name="term" value="{{ term }}"></label>
+    <label>Exam date <input type="date" name="exam_date" value="{{ form.exam_date }}" required></label>
+    <label>Start time <input type="time" name="start_time" value="{{ form.start_time }}" required></label>
+    <label>Duration (minutes) <input type="number" name="duration_minutes" min="1" max="720" value="{{ form.duration_minutes|default:'60' }}" required></label>
+  </p>
+  <p>
+    <label>Venue <input type="text" name="venue" value="{{ form.venue }}" maxlength="100"></label>
+    <label>Invigilator <input type="text" name="invigilator" value="{{ form.invigilator }}" maxlength="200"></label>
+  </p>
+  {% if clash_warnings %}
+  <p>
+    <label>
+      <input type="checkbox" name="confirm_clash" value="1">
+      Save anyway despite the clash
+    </label>
+  </p>
+  {% endif %}
+  <button type="submit">Add exam slot</button>
+</form>
+
+{% for group in groups %}
+<h2>{{ group.school_class }}</h2>
+<p>
+  <a href="{% url 'eduassess:exam_timetable_print' %}?class_id={{ group.school_class.pk }}&amp;term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Printable timetable (HTML)</a>
+  <a href="{% url 'eduassess:exam_timetable_pdf' %}?class_id={{ group.school_class.pk }}&amp;term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">Download PDF</a>
+</p>
+{% if group.slots %}
+<table>
+  <caption>Exam slots for {{ group.school_class }}, {{ session }} {{ term }}</caption>
+  <tr>
+    <th scope="col">Date</th><th scope="col">Start</th><th scope="col">End</th>
+    <th scope="col">Subject</th><th scope="col">Duration</th>
+    <th scope="col">Venue</th><th scope="col">Invigilator</th><th scope="col"></th>
+  </tr>
+  {% for slot in group.slots %}
+  <tr>
+    <td>{{ slot.exam_date }}</td>
+    <td>{{ slot.start_time|time:"H:i" }}</td>
+    <td>{{ slot.end_label }}</td>
+    <td>{{ slot.subject.name }}</td>
+    <td>{{ slot.duration_minutes }} min</td>
+    <td>{{ slot.venue|default:"-" }}</td>
+    <td>{{ slot.invigilator|default:"-" }}</td>
+    <td>
+      <form method="post" action="{% url 'eduassess:exam_timetable' %}">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete">
+        <input type="hidden" name="slot_id" value="{{ slot.pk }}">
+        <button type="submit">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No exam slots for this class in {{ session }} {{ term }} yet.</p>
+{% endif %}
+{% empty %}
+<p>No classes yet.</p>
+{% endfor %}
+{% endblock %}

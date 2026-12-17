@@ -63,6 +63,12 @@ AI comment feature defaults to a labelled mock provider — see the
   component-derived CA with precedence/labelling, credit units and
   GPA/CGPA, the staff-only intervention list, and printable
   register/score-sheet/seating lists (v1.5.0).
+- [Exam timetable, ID cards, email dispatch & data quality](timetable-id-cards-email-data-quality.md)
+  — clash-checked exam slots with printable timetables and a
+  guardian-portal view, printable student ID cards, the
+  host-configured `dispatch_outbox` email command (dry-run by
+  default), and the staff data-quality dashboard with denominators
+  (v1.6.0).
 - [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
   table, HTTPS and guardian-link notes, backups.
 

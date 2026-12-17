@@ -274,3 +274,12 @@ msgstr ""
 
 msgid "Printable class lists"
 msgstr ""
+
+msgid "Exam timetable"
+msgstr ""
+
+msgid "Student ID cards"
+msgstr ""
+
+msgid "Data quality"
+msgstr ""

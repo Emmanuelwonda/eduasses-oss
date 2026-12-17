@@ -3566,6 +3566,9 @@ BACKUP_SECTIONS = (
     # subjects/school_settings sections. Old backups without these
     # sections/fields still restore unchanged.
     "assessment_components", "component_scores",
+    # v1.6 exam timetable slots (natural keys). Old backups without
+    # this section still restore unchanged.
+    "exam_slots",
     "school_settings", "audit",
 )
 
@@ -3588,7 +3591,7 @@ def export_backup(include_audit: bool = True) -> dict:
     from .models import (
         Announcement, AssessmentComponent, Attendance,
         AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-        DomainRating, GuardianProfile, ModerationRecord,
+        DomainRating, ExamSlot, GuardianProfile, ModerationRecord,
         PromotionDecision, PromotionRecord, Remark, ReportRelease,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
@@ -3903,6 +3906,23 @@ def export_backup(include_audit: bool = True) -> dict:
                 "student", "subject", "component"
             )
         ],
+        "exam_slots": [
+            {
+                "class_name": row.school_class.name,
+                "class_academic_year": row.school_class.academic_year,
+                "subject_name": row.subject.name,
+                "term": row.term,
+                "session": row.session,
+                "exam_date": row.exam_date.isoformat(),
+                "start_time": row.start_time.strftime("%H:%M"),
+                "duration_minutes": row.duration_minutes,
+                "venue": row.venue,
+                "invigilator": row.invigilator,
+            }
+            for row in ExamSlot.objects.select_related(
+                "school_class", "subject"
+            )
+        ],
         "audit": [
             {
                 "action": row.action,
@@ -4010,7 +4030,7 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from .models import (
         Announcement, AssessmentComponent, Attendance,
         AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
-        DomainRating, GuardianProfile, ModerationRecord,
+        DomainRating, ExamSlot, GuardianProfile, ModerationRecord,
         PromotionDecision, PromotionRecord, Remark, ReportRelease,
         SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
@@ -4158,6 +4178,21 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
             ComponentScore.objects.values_list(
                 "student__student_id", "subject__name",
                 "component__name", "term", "session",
+            )
+        },
+        "exam_slots": {
+            (
+                class_name, year, subject, term, session,
+                exam_date.isoformat(), start_time.strftime("%H:%M"),
+                duration, venue, invigilator,
+            )
+            for (class_name, year, subject, term, session, exam_date,
+                 start_time, duration, venue, invigilator) in
+            ExamSlot.objects.values_list(
+                "school_class__name",
+                "school_class__academic_year", "subject__name",
+                "term", "session", "exam_date", "start_time",
+                "duration_minutes", "venue", "invigilator",
             )
         },
         "audit": {
@@ -5129,6 +5164,81 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                     term=term, session=session,
                     defaults={"score": float(score_value)},
                 )
+        for index, record in enumerate(records("exam_slots")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                class_name = _backup_str(record, "class_name")
+                class_year = _backup_str(record, "class_academic_year")
+                subject_name = _backup_str(record, "subject_name")
+                if (class_name, class_year) not in known["classes"]:
+                    raise ValueError(
+                        f"unknown class {class_name!r} "
+                        f"({class_year!r})"
+                    )
+                if subject_name not in known["subjects"]:
+                    raise ValueError(
+                        f"unknown subject {subject_name!r}"
+                    )
+                term = normalise_term(_backup_str(record, "term") or None)
+                session = _backup_str(record, "session")
+                from datetime import date as _date, time as _time
+
+                try:
+                    exam_date = _date.fromisoformat(
+                        _backup_str(record, "exam_date")
+                    )
+                    start_time = _time.fromisoformat(
+                        _backup_str(record, "start_time")
+                    )
+                except ValueError:
+                    raise ValueError(
+                        "exam_date must be YYYY-MM-DD and start_time "
+                        "HH:MM"
+                    )
+                duration = record.get("duration_minutes")
+                if (
+                    isinstance(duration, bool)
+                    or not isinstance(duration, int)
+                    or not 1 <= duration <= 720
+                ):
+                    raise ValueError(
+                        "duration_minutes must be a whole number "
+                        "from 1 to 720"
+                    )
+                venue = _backup_str(record, "venue")
+                invigilator = _backup_str(record, "invigilator")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"exam_slots[{index}]: {exc}"
+                )
+                continue
+            note(
+                "exam_slots",
+                (
+                    class_name, class_year, subject_name, term, session,
+                    exam_date.isoformat(),
+                    start_time.strftime("%H:%M"), duration, venue,
+                    invigilator,
+                ),
+                dict(record), index,
+            )
+            if not dry_run:
+                slot_kwargs = {
+                    "school_class": SchoolClass.objects.get(
+                        name=class_name, academic_year=class_year
+                    ),
+                    "subject": Subject.objects.get(name=subject_name),
+                    "term": term, "session": session,
+                    "exam_date": exam_date, "start_time": start_time,
+                    "duration_minutes": duration, "venue": venue,
+                    "invigilator": invigilator,
+                }
+                # Identical slots may legitimately exist twice; the
+                # restore is idempotent, so only create when none
+                # matches (get_or_create would raise on duplicates).
+                if not ExamSlot.objects.filter(**slot_kwargs).exists():
+                    ExamSlot.objects.create(**slot_kwargs)
         # -- school settings -------------------------------------------
         settings_record = payload.get("school_settings")
         if settings_record is not None:

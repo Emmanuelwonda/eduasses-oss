@@ -7,7 +7,12 @@ Include from a host project, e.g.::
 Staff views are gated by ``views.staff_required`` (HTML) and
 ``views.api_staff_required`` / ``views.api_auth_required`` (JSON API,
 403 JSON instead of a redirect; staff session or scoped API key).
-v1.5 adds ``interventions/`` (+ CSV/API, staff only -- never
+v1.6 adds ``exam-timetable/`` (staff add/delete with core clash
+warnings + explicit confirmation, printable HTML/PDF per class),
+``id-cards/`` (bulk student ID cards, HTML sheet + PDF),
+``data-quality/`` (+ CSV, checks with denominators) and the guardian
+portal's own-child ``portal/students/<pk>/timetable/``. v1.5 adds
+``interventions/`` (+ CSV/API, staff only -- never
 guardian-visible), ``gpa-summary/`` (+ CSV/API) and printable
 ``class-lists/`` (register/score-sheet/seating HTML + PDF).
 The only public routes are ``guardian/<token>/`` and its PDF: the
@@ -29,8 +34,8 @@ limited to assigned classes (API-key requests are unaffected).
 from django.urls import path
 
 from . import (
-    class_tools, comment_analytics_views, insights, moderation,
-    portal, promotion_batch, registers, views,
+    class_tools, comment_analytics_views, exam_tools, insights,
+    moderation, portal, promotion_batch, registers, views,
 )
 
 app_name = "eduassess"
@@ -79,6 +84,11 @@ urlpatterns = [
         portal.portal_attendance,
         name="portal_attendance",
     ),
+    path(
+        "portal/students/<int:pk>/timetable/",
+        exam_tools.portal_timetable,
+        name="portal_timetable",
+    ),
     path("moderation/", moderation.moderation_page, name="moderation"),
     path("awards/", insights.awards_page, name="awards"),
     path(
@@ -123,6 +133,22 @@ urlpatterns = [
          name="class_list_print"),
     path("class-lists/print.pdf", class_tools.class_list_pdf,
          name="class_list_pdf"),
+    # v1.6: exam timetable, student ID cards, data-quality checks.
+    path("exam-timetable/", exam_tools.exam_timetable_page,
+         name="exam_timetable"),
+    path("exam-timetable/print/", exam_tools.exam_timetable_print,
+         name="exam_timetable_print"),
+    path("exam-timetable/print.pdf", exam_tools.exam_timetable_pdf,
+         name="exam_timetable_pdf"),
+    path("id-cards/", exam_tools.id_cards_page, name="id_cards"),
+    path("id-cards/print/", exam_tools.id_cards_print,
+         name="id_cards_print"),
+    path("id-cards/print.pdf", exam_tools.id_cards_pdf,
+         name="id_cards_pdf"),
+    path("data-quality/", exam_tools.data_quality_page,
+         name="data_quality"),
+    path("data-quality.csv", exam_tools.data_quality_csv,
+         name="data_quality_csv"),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
     path("results.xlsx", views.results_xlsx, name="results_xlsx"),

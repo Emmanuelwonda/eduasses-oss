@@ -7,7 +7,7 @@ audit log is read-only so its history cannot be rewritten casually.
 from django.contrib import admin
 
 from .models import (
-    Announcement, ApiKey, AssessmentComponent, Attendance,
+    Announcement, ApiKey, AssessmentComponent, Attendance, ExamSlot,
     AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
     DomainRating, GuardianAccessLink, GuardianProfile,
     ModerationRecord, NotificationOutbox, PromotionDecision,
@@ -190,7 +190,8 @@ class NotificationOutboxAdmin(admin.ModelAdmin):
     # sent/failed here; EduAssess itself never sends.
     list_display = (
         "id", "student", "channel", "recipient", "status",
-        "session", "term", "created_at", "created_by",
+        "session", "term", "retry_count", "sent_at", "created_at",
+        "created_by",
     )
     list_filter = ("channel", "status", "session", "term")
     search_fields = (
@@ -198,7 +199,9 @@ class NotificationOutboxAdmin(admin.ModelAdmin):
         "student__student_id", "student__full_name",
     )
     autocomplete_fields = ("student", "created_by")
-    readonly_fields = ("created_at",)
+    readonly_fields = (
+        "created_at", "retry_count", "last_error", "sent_at",
+    )
     ordering = ("created_at", "id")
 
     def has_add_permission(self, request):
@@ -397,3 +400,21 @@ class ComponentScoreAdmin(admin.ModelAdmin):
     ordering = (
         "student__full_name", "subject__name", "session", "term",
     )
+
+
+@admin.register(ExamSlot)
+class ExamSlotAdmin(admin.ModelAdmin):
+    # Exam timetable slots (v1.6); staff normally manage these on the
+    # exam-timetable page, which runs core clash detection and audits
+    # confirmed clashes. The admin is an inspection/correction surface.
+    list_display = (
+        "school_class", "subject", "session", "term", "exam_date",
+        "start_time", "duration_minutes", "venue", "invigilator",
+    )
+    list_filter = ("session", "term", "school_class", "subject")
+    search_fields = (
+        "school_class__name", "subject__name", "venue", "invigilator",
+    )
+    autocomplete_fields = ("school_class", "subject", "created_by")
+    readonly_fields = ("created_at", "updated_at")
+    ordering = ("exam_date", "start_time", "school_class__name")

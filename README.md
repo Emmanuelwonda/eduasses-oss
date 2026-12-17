@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.5.0 builds additively on the v1.0.0
+> **Honest status:** v1.6.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,30 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.6.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged.
+
+- **Exam timetable** — staff `exam-timetable/` with class/venue/
+  invigilator clash detection: a clashing slot is not saved
+  silently, warnings show and saving anyway needs explicit
+  confirmation (audited). Printable per-class HTML/PDF; guardians
+  see only their own child's class timetable in the portal.
+- **Student ID cards** — printable sheets/PDF per class with
+  branding, deterministic `EA-ID-…` code and a photo placeholder
+  box (no photo upload).
+- **Email dispatch** — `dispatch_outbox` management command,
+  dry-run by default; `--send` dispatches pending email outbox
+  rows through the host project's Django email backend only (no
+  credentials in the app), marking sent only on backend success
+  and recording retries/errors. Announcement rows never dispatch.
+- **Data-quality dashboard** — staff `data-quality/` (+ CSV):
+  missing scores per subject, pending-comment ageing, duplicate
+  names/IDs, attendance gaps, orphan registrations and stale
+  guardian links, every check with denominators and a fix link.
+- Details: [docs/timetable-id-cards-email-data-quality.md](docs/timetable-id-cards-email-data-quality.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.5.0
 

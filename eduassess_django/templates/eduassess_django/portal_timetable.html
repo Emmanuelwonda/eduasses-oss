@@ -1,0 +1,30 @@
+{% extends "eduassess_django/base.html" %}
+{% block title %}Exam timetable - {{ student.full_name }} - Guardian portal - EduAssess{% endblock %}
+{% block content %}
+{% include "eduassess_django/_branding_header.html" %}
+<h1>Exam timetable{% if student.school_class %} - {{ student.school_class }}{% endif %}</h1>
+<p><a href="{% url 'eduassess:portal_student' student.pk %}">Back to {{ student.full_name }}</a></p>
+{% if slots %}
+<table>
+  <caption>Exam slots for {{ student.school_class }}</caption>
+  <tr>
+    <th scope="col">Date</th><th scope="col">Start</th><th scope="col">End</th>
+    <th scope="col">Subject</th><th scope="col">Term</th>
+    <th scope="col">Venue</th><th scope="col">Invigilator</th>
+  </tr>
+  {% for slot in slots %}
+  <tr>
+    <td>{{ slot.exam_date }}</td>
+    <td>{{ slot.start_time|time:"H:i" }}</td>
+    <td>{{ slot.end_label }}</td>
+    <td>{{ slot.subject.name }}</td>
+    <td>{{ slot.session }} {{ slot.term }}</td>
+    <td>{{ slot.venue|default:"-" }}</td>
+    <td>{{ slot.invigilator|default:"-" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No exam timetable has been published for this class yet.</p>
+{% endif %}
+{% endblock %}

@@ -679,7 +679,14 @@ class NotificationOutbox(models.Model):
     is wired up. Delivery, if any, is the host school's own sender
     reading this outbox (see the ``list_notification_outbox``
     management command); ``sent``/``failed`` are recorded by that
-    sender or an operator, never claimed by EduAssess.
+    sender or an operator, never claimed by EduAssess. v1.6 adds the
+    opt-in ``dispatch_outbox`` command: dry-run by default, and with
+    ``--send`` it dispatches ``pending`` email rows through the host
+    project's own Django email settings (no credentials are stored
+    here), recording ``sent_at`` only on backend success and
+    ``retry_count``/``last_error`` on failure. Announcement rows
+    (channel/status ``announcement``/``recorded``) are never
+    dispatched.
     """
 
     class Channel(models.TextChoices):
@@ -708,6 +715,12 @@ class NotificationOutbox(models.Model):
     term = models.CharField(max_length=50, default=DEFAULT_TERM)
     session = models.CharField(max_length=20, blank=True, default=DEFAULT_SESSION)
     detail = models.TextField(blank=True, default="")
+    # v1.6 dispatch bookkeeping (dispatch_outbox command). ``sent_at``
+    # is set only when the host email backend reports success;
+    # failures keep the row pending and record the truncated error.
+    retry_count = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1679,4 +1692,86 @@ class ComponentScore(models.Model):
         return (
             f"{self.student} - {self.subject} ({period}): "
             f"{self.component.name} {self.score:g}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# v1.6: exam timetable
+# ---------------------------------------------------------------------------
+
+class ExamSlot(models.Model):
+    """One scheduled exam sitting for one class/subject (v1.6).
+
+    Clash detection (same class, venue or invigilator overlapping in
+    time) lives in the framework-free core
+    (``eduassess.timetable.detect_clashes``); this row is storage
+    only. The staff page warns about clashes and requires an explicit
+    confirmation before saving a clashing slot -- a clash is never
+    saved silently, and a confirmed clash is audited. ``invigilator``
+    is a free-text label (staff are not modelled as people here).
+    """
+
+    school_class = models.ForeignKey(
+        SchoolClass, on_delete=models.CASCADE, related_name="exam_slots"
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="exam_slots"
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(
+        max_length=20, blank=True, default=DEFAULT_SESSION
+    )
+    exam_date = models.DateField()
+    start_time = models.TimeField()
+    duration_minutes = models.PositiveIntegerField(default=60)
+    venue = models.CharField(max_length=100, blank=True, default="")
+    invigilator = models.CharField(max_length=200, blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="eduassess_exam_slots",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = [
+            "exam_date", "start_time", "school_class__name",
+            "subject__name", "id",
+        ]
+        indexes = [
+            models.Index(
+                fields=["school_class", "term", "session", "exam_date"],
+                name="edu_examslot_class_period_idx",
+            ),
+            models.Index(
+                fields=["exam_date", "start_time"],
+                name="edu_examslot_date_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(duration_minutes__gt=0)
+                & Q(duration_minutes__lte=720),
+                name="eduassess_exam_slot_duration_range",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.duration_minutes is not None and not (
+            1 <= self.duration_minutes <= 720
+        ):
+            raise ValidationError({
+                "duration_minutes": (
+                    "Duration must be between 1 and 720 minutes."
+                ),
+            })
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return (
+            f"{self.school_class} {self.subject} exam "
+            f"{self.exam_date} {self.start_time:%H:%M} "
+            f"({self.duration_minutes} min, {period})"
         )

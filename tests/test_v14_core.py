@@ -320,8 +320,8 @@ class SummariseValidationTests(unittest.TestCase):
 
 class VersionAndExportTests(unittest.TestCase):
     def test_version_1_4_0(self):
-        self.assertEqual(eduassess.__version__, "1.5.0")
-        self.assertEqual(eduassess_django.__version__, "1.5.0")
+        self.assertEqual(eduassess.__version__, "1.6.0")
+        self.assertEqual(eduassess_django.__version__, "1.6.0")
 
     def test_exports_in_all(self):
         self.assertIn("edit_similarity", eduassess.__all__)

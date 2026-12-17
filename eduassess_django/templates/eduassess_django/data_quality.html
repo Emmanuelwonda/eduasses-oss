@@ -1,0 +1,48 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Data quality" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Data quality" %}</h1>
+<p>
+  Checks for one term/session, each with its denominator so a count
+  is never read without its base. Missing scores honour subject
+  registrations (a registered student is expected only in registered
+  subjects; a student with no registrations is expected in every
+  subject).{% if scoped %} Teacher scope is on: only your assigned
+  classes are included.{% endif %}
+</p>
+<form method="get" action="{% url 'eduassess:data_quality' %}">
+  <p>
+    <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+    <label>Term <input type="text" name="term" value="{{ term }}"></label>
+    <label>Class
+      <select name="class_id">
+        <option value="">All classes</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}"{% if school_class.pk == selected_class_id %} selected{% endif %}>{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Show</button>
+  </p>
+</form>
+<p><a href="{% url 'eduassess:data_quality_csv' %}?{{ csv_query }}">Download these checks as CSV</a></p>
+<table>
+  <caption>Data-quality checks, {{ session }} {{ term }}</caption>
+  <tr>
+    <th scope="col">Check</th><th scope="col">Detail</th>
+    <th scope="col">Count</th><th scope="col">Denominator</th>
+    <th scope="col">%</th><th scope="col">Fix</th>
+  </tr>
+  {% for row in rows %}
+  <tr>
+    <td>{{ row.check }}</td>
+    <td>{{ row.detail }}</td>
+    <td>{{ row.count }}</td>
+    <td>{{ row.denominator }}</td>
+    <td>{% if row.percent is None %}-{% else %}{{ row.percent }}%{% endif %}</td>
+    <td>{% if row.fix_url %}<a href="{{ row.fix_url }}">{{ row.fix_label }}</a>{% else %}{{ row.fix_label }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

@@ -512,3 +512,29 @@ are **added** to the stable surface from 1.5.0:
   `component_scores`, plus additive `credit_units` /
   `gpa_scale` / `intervention_rules` fields in existing sections
   (older backups without them still restore unchanged).
+
+## Additions in 1.6.0 (additive)
+
+1.6.0 is a minor release: everything frozen above and the
+1.1.0–1.5.0 additions are unchanged, and the following are
+**added** to the stable surface from 1.6.0:
+
+- Core modules `eduassess.timetable` (`ExamSlotInfo`,
+  `TimetableClash`, `CLASH_KINDS`, `detect_clashes`,
+  `slot_end_time`, `render_timetable_html`,
+  `render_timetable_pdf`) and `eduassess.id_cards` (`IdCard`,
+  `id_card_code`, `render_id_card_sheet_html`,
+  `render_id_cards_pdf`), pure and zero-dependency, exported from
+  `eduassess.__all__`. Touching slots (end == start) never clash;
+  empty venue/invigilator never clash; `slot_end_time` hours may
+  exceed 23 and never wrap.
+- Django `ExamSlot` model (migration `0014`) and additive
+  `NotificationOutbox.retry_count` / `last_error` / `sent_at`
+  fields. Pages `exam-timetable/` (+ printable HTML/PDF),
+  `id-cards/` (+ printable HTML/PDF), `data-quality/` (+ CSV),
+  guardian-portal `portal/students/<pk>/timetable/` (own child
+  only), and the `dispatch_outbox` management command (dry-run by
+  default; `--send` dispatches pending email rows via the host
+  email backend only; announcement rows never dispatch).
+- Additive backup section `exam_slots` (older backups without it
+  still restore unchanged).

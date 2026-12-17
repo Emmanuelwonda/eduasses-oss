@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -77,6 +77,15 @@ from .simulator import (
     AssessmentWeights, SimulationResult, simulate_grade_boundaries,
     simulate_weights,
 )
+# Added in 1.6.0 (additive; see docs/api-stability.md).
+from .id_cards import (
+    IdCard, id_card_code, render_id_card_sheet_html,
+    render_id_cards_pdf,
+)
+from .timetable import (
+    CLASH_KINDS, ExamSlotInfo, TimetableClash, detect_clashes,
+    render_timetable_html, render_timetable_pdf, slot_end_time,
+)
 
 __all__ = [
     "__version__", "PROMPT_VERSION", "AIError", "CommentWorkflow",
@@ -126,4 +135,10 @@ __all__ = [
     "CLASS_LIST_KINDS", "CLASS_LIST_ORDERS", "ClassListStudent",
     "order_class_list", "render_class_list_html",
     "render_class_list_pdf",
+    # Added in 1.6.0 (additive; see docs/api-stability.md).
+    "CLASH_KINDS", "ExamSlotInfo", "TimetableClash",
+    "detect_clashes", "slot_end_time", "render_timetable_html",
+    "render_timetable_pdf",
+    "IdCard", "id_card_code", "render_id_card_sheet_html",
+    "render_id_cards_pdf",
 ]

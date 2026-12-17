@@ -1,0 +1,25 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Student ID cards" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Student ID cards" %}</h1>
+<p>
+  Print bulk ID cards for one class (active students only). Each card
+  carries the student's name, class, student ID and a printed code
+  derived from the student ID and class. School branding is applied.
+</p>
+<form method="get" action="{% url 'eduassess:id_cards_print' %}">
+  <p>
+    <label>Class
+      <select name="class_id" required>
+        <option value="">Choose a class</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}">{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </p>
+  <button type="submit">Printable HTML sheet</button>
+  <button type="submit" formaction="{% url 'eduassess:id_cards_pdf' %}">Download PDF</button>
+</form>
+{% endblock %}
