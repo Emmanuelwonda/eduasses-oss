@@ -1,0 +1,75 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "GPA summary" %} - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Class GPA summary" %} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+<p>
+  Tertiary GPA mode: a subject counts toward GPA only when it carries
+  credit units (set them on the subject in the admin or via the CSV
+  <code>credit_units</code> column). Semester GPA is quality points
+  over credit units; subjects without units are listed as excluded,
+  never silently dropped, and a student with no unit-bearing subjects
+  shows no GPA rather than 0. The grade-point scale is configured in
+  <a href="{% url 'eduassess:school_settings' %}">school settings</a>{% if data.scale_is_example %}
+  -- currently the labelled <strong>example</strong> 5.0 scale, which
+  is not a claim about any institution's scale; set your own{% endif %}.
+  Per-student CGPA is on the transcript.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class_id and school_class.pk == selected_class_id %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+
+{% if not data.has_credit_units %}
+<p role="status">
+  <strong>No subject carries credit units yet</strong>, so there is no
+  GPA to show. Add credit units to subjects to turn GPA mode on;
+  averages, positions and report cards are unaffected either way.
+</p>
+{% else %}
+<p>
+  <a href="{% url 'eduassess:gpa_summary_csv' %}?{{ csv_query }}">Download GPA summary (CSV)</a>
+</p>
+<p>
+  Mean GPA {{ data.summary.mean_gpa }} over
+  {{ data.summary.students_with_gpa }} student(s) with a GPA
+  (highest {{ data.summary.highest_gpa }},
+  lowest {{ data.summary.lowest_gpa }}).
+</p>
+<table>
+  <caption>Semester GPA per student, with credit-unit denominators</caption>
+  <tr>
+    <th scope="col">Student</th>
+    <th scope="col">Class</th>
+    <th scope="col">Average</th>
+    <th scope="col">GPA</th>
+    <th scope="col">Credit units</th>
+    <th scope="col">Quality points</th>
+    <th scope="col">Excluded (no units)</th>
+  </tr>
+  {% for row in data.rows %}
+    <tr>
+      <th scope="row">{{ row.name }} ({{ row.student_id }})</th>
+      <td>{{ row.class_name }}</td>
+      <td>{% if row.average is not None %}{{ row.average }}{% else %}-{% endif %}</td>
+      <td>{% if row.gpa is not None %}{{ row.gpa }}{% else %}No GPA (no units){% endif %}</td>
+      <td>{{ row.credit_units }}</td>
+      <td>{{ row.quality_points }}</td>
+      <td>{{ row.excluded_subjects|join:", " }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7">No students for this period.</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

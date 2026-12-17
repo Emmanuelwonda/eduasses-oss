@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** v1.4.0 builds additively on the v1.0.0
+> **Honest status:** v1.5.0 builds additively on the v1.0.0
 > **code/API stability** release
 > (see [docs/api-stability.md](docs/api-stability.md) and the
 > [release notes](docs/release-notes-1.0.0.md)) — not a claim of
@@ -38,6 +38,34 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v1.5.0
+
+Additive minor release — the frozen v1.0.0 surface is unchanged,
+and with no CA components configured and no credit units set,
+behaviour is exactly as before.
+
+- **CA components** — split CA into named components (maximum +
+  weight within CA) configured in school settings; recorded
+  component scores derive the CA total (missing components excluded
+  and renormalised, never zero), which wins over manual CA and is
+  labelled derived (`†`, API `ca_source`). Score-grid component
+  columns and `component:<name>` CSV columns.
+- **Tertiary GPA mode** — subject credit units, school-configured
+  grade-point scale (shipped default is a labelled example 5.0
+  scale), semester GPA + class summary (`gpa-summary/`), and a
+  GPA/CGPA section on transcripts when units are present.
+- **Intervention / remedial list** — staff-only `interventions/`
+  (+ CSV/API): below pass in configured core subjects, declining
+  term trend, attendance risk, each with reasons and denominators;
+  thresholds school-configured with labelled example defaults.
+  Never shown to guardians.
+- **Printable class lists** — register list, blank score sheet
+  (component columns when configured) and seating list
+  (alphabetical, or random with a deterministic seed), HTML + PDF
+  with branding, teacher-scope respected.
+- Details: [docs/components-gpa-interventions-class-lists.md](docs/components-gpa-interventions-class-lists.md).
+  Still synthetic data only, mock AI by default, no live users yet.
 
 ## What's in v1.4.0
 

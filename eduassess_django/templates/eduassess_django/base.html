@@ -56,6 +56,9 @@
     <a href="{% url 'eduassess:report_releases' %}">{% trans "Report releases" %}</a>
     <a href="{% url 'eduassess:announcements' %}">{% trans "Announcements" %}</a>
     <a href="{% url 'eduassess:comment_analytics' %}">{% trans "Comment analytics" %}</a>
+    <a href="{% url 'eduassess:interventions' %}">{% trans "Interventions" %}</a>
+    <a href="{% url 'eduassess:gpa_summary' %}">{% trans "GPA summary" %}</a>
+    <a href="{% url 'eduassess:class_lists' %}">{% trans "Class lists" %}</a>
     {% endif %}
     {% if user.eduassess_guardian_profile %}
     <a href="{% url 'eduassess:portal_home' %}">{% trans "My children" %}</a>

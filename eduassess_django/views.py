@@ -284,11 +284,14 @@ def results_list(request):
     )
     # v1.3: approved-moderation markers (subject names per student).
     moderated = services.moderated_subject_map(term, session)
+    # v1.5: subjects whose CA is derived from component scores.
+    ca_derived = services.component_subject_map(term, session)
     rows = [
         {
             "result": r,
             "pk": pk_by_student_id.get(r.student_id),
             "moderated_subjects": moderated.get(r.student_id, set()),
+            "ca_derived_subjects": ca_derived.get(r.student_id, set()),
         }
         for r in results
     ]
@@ -329,6 +332,9 @@ def student_detail(request, pk):
     moderated_subjects = services.moderated_subject_map(
         term, session, student_ids=[student.student_id],
     ).get(student.student_id, set())
+    ca_derived_subjects = services.component_subject_map(
+        term, session, student_ids=[student.student_id],
+    ).get(student.student_id, set())
     return render(
         request,
         "eduassess_django/student_detail.html",
@@ -339,6 +345,7 @@ def student_detail(request, pk):
             "result": result,
             "scores": scores,
             "moderated_subjects": moderated_subjects,
+            "ca_derived_subjects": ca_derived_subjects,
             "comments": comments,
             "generate_form": GenerateCommentForm(
                 initial={"term": term, "session": session}
@@ -787,6 +794,7 @@ def broadsheet_page(request):
         grades = row.get("grades", {}) or {}
         # v1.3: approved-moderation markers annotated by services.
         moderated = set(row.get("moderated_subjects") or ())
+        ca_derived = set(row.get("ca_derived_subjects") or ())
         rows.append({
             "row": row,
             "cells": [
@@ -794,6 +802,7 @@ def broadsheet_page(request):
                     "score": scores.get(subject),
                     "grade": grades.get(subject, ""),
                     "moderated": subject in moderated,
+                    "ca_derived": subject in ca_derived,
                 }
                 for subject in subjects
             ],
@@ -2331,6 +2340,9 @@ def score_grid(request):
     ):
         return _forbidden_html()
     rows = []
+    from .models import AssessmentComponent
+
+    components = list(AssessmentComponent.objects.all())
     ca_max, exam_max = services.score_maximums()
     if school_class is not None and subject is not None:
         rows = services.score_grid_rows(school_class, subject, term, session)
@@ -2344,6 +2356,15 @@ def score_grid(request):
                 row["exam_value"] = submitted.get(
                     f"exam_{row['student_pk']}", row["exam_value"]
                 )
+                for component in components:
+                    key = f"comp_{component.pk}_{row['student_pk']}"
+                    if key in submitted:
+                        row["component_values"][component.pk] = (
+                            submitted[key]
+                        )
+                        for cell in row.get("component_cells", []):
+                            if cell["component_id"] == component.pk:
+                                cell["value"] = submitted[key]
     return render(
         request,
         "eduassess_django/score_grid.html",
@@ -2355,6 +2376,7 @@ def score_grid(request):
             "selected_class": school_class,
             "selected_subject": subject,
             "rows": rows,
+            "components": components,
             "report": report,
             "ca_max": ca_max,
             "exam_max": exam_max,
@@ -2624,6 +2646,56 @@ def school_settings_page(request):
         # (saving stores a row, which then wins over server settings).
         branding_error = str(exc)
         branding = layout = None
+    if request.method == "POST" and request.POST.get("action") in (
+        "add_component", "delete_component",
+    ):
+        # v1.5 CA component configuration, managed on this page.
+        from .models import AssessmentComponent
+
+        if request.POST["action"] == "add_component":
+            try:
+                component = AssessmentComponent(
+                    name=(request.POST.get("component_name") or "").strip(),
+                    max_score=float(request.POST.get("component_max") or ""),
+                    weight=float(request.POST.get("component_weight") or ""),
+                )
+                component.full_clean()
+            except (TypeError, ValueError) as exc:
+                messages.error(
+                    request,
+                    "Component not added: name, a positive maximum "
+                    f"and a positive weight are required ({exc}).",
+                )
+            except Exception as exc:  # ValidationError from full_clean
+                messages.error(request, f"Component not added: {exc}")
+            else:
+                component.save()
+                services.bump_cache_version()
+                messages.success(
+                    request,
+                    f"CA component {component.name!r} added. Recorded "
+                    "component scores now derive the CA total and win "
+                    "over manual CA.",
+                )
+        else:
+            raw_id = (request.POST.get("component_id") or "").strip()
+            component = (
+                AssessmentComponent.objects.filter(pk=int(raw_id)).first()
+                if raw_id.isdigit() else None
+            )
+            if component is None:
+                messages.error(request, "Component not found.")
+            else:
+                name = component.name
+                component.delete()
+                services.bump_cache_version()
+                messages.success(
+                    request,
+                    f"CA component {name!r} deleted, with its recorded "
+                    "scores. Manual CA applies again where no "
+                    "components remain.",
+                )
+        return redirect("eduassess:school_settings")
     if request.method == "POST":
         form = SchoolSettingsForm(request.POST)
         if form.is_valid():
@@ -2652,6 +2724,12 @@ def school_settings_page(request):
             ),
             "promotion_rules": json.dumps(
                 effective["promotion_rules"], indent=2
+            ),
+            "gpa_scale": json.dumps(
+                effective.get("gpa_scale") or [], indent=2
+            ),
+            "intervention_rules": json.dumps(
+                effective.get("intervention_rules") or {}, indent=2
             ),
             "school_name": branding_dict.get("name", ""),
             "motto": branding_dict.get("motto", ""),
@@ -2683,10 +2761,13 @@ def school_settings_page(request):
     contrast_warning = (
         services.branding_contrast_warning(colour) if colour else None
     )
+    from .models import AssessmentComponent
+
     return render(
         request,
         "eduassess_django/school_settings.html",
         {
+            "components": list(AssessmentComponent.objects.all()),
             "form": form,
             "source": source,
             "stored": row is not None,

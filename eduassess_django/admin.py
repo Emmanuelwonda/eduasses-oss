@@ -7,8 +7,9 @@ audit log is read-only so its history cannot be rewritten casually.
 from django.contrib import admin
 
 from .models import (
-    Announcement, ApiKey, Attendance, AttendanceRecord, AuditLog,
-    CommentApproval, DomainRating, GuardianAccessLink, GuardianProfile,
+    Announcement, ApiKey, AssessmentComponent, Attendance,
+    AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
+    DomainRating, GuardianAccessLink, GuardianProfile,
     ModerationRecord, NotificationOutbox, PromotionDecision,
     PromotionRecord, Remark, ReportRelease, SchoolClass,
     SchoolSettings, Score, Student, StudentSubjectRegistration,
@@ -33,7 +34,7 @@ class StudentAdmin(admin.ModelAdmin):
 
 @admin.register(Subject)
 class SubjectAdmin(admin.ModelAdmin):
-    list_display = ("name", "code", "created_at")
+    list_display = ("name", "code", "credit_units", "created_at")
     search_fields = ("name", "code")
     ordering = ("name",)
 
@@ -366,3 +367,33 @@ class AnnouncementAdmin(admin.ModelAdmin):
     autocomplete_fields = ("school_class", "created_by")
     readonly_fields = ("outbox_recorded_at", "created_at", "updated_at")
     ordering = ("-publish_at", "-id")
+
+
+@admin.register(AssessmentComponent)
+class AssessmentComponentAdmin(admin.ModelAdmin):
+    # CA component configuration (v1.5); staff normally manage these
+    # on the school-settings page. Recorded component scores derive
+    # the CA total and win over manual CA.
+    list_display = ("name", "max_score", "weight", "sort_order",
+                    "updated_at")
+    search_fields = ("name",)
+    ordering = ("sort_order", "name")
+
+
+@admin.register(ComponentScore)
+class ComponentScoreAdmin(admin.ModelAdmin):
+    # Recorded CA component marks (v1.5). The derived CA total is
+    # recomputed by the core, never stored.
+    list_display = (
+        "student", "subject", "component", "session", "term",
+        "score", "updated_at",
+    )
+    list_filter = ("session", "term", "component", "subject")
+    search_fields = (
+        "student__student_id", "student__full_name", "subject__name",
+        "component__name", "session", "term",
+    )
+    autocomplete_fields = ("student", "subject", "component")
+    ordering = (
+        "student__full_name", "subject__name", "session", "term",
+    )

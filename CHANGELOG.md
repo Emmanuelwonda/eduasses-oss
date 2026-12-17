@@ -5,6 +5,57 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-17
+
+Additive minor release: no breaking changes to the frozen v1.0.0
+surface or the 1.1.0/1.2.0/1.3.0/1.4.0 additions. With no CA
+components configured and no subject credit units set, behaviour is
+exactly as before. Still synthetic data only, mock AI provider by
+default, no live school users or pilot, and no real-provider
+evaluation yet (issue #4). Example scales/thresholds are labelled
+examples, not national or institutional claims. See
+docs/components-gpa-interventions-class-lists.md.
+
+### Added
+- CA components (core `eduassess.components`: `AssessmentComponent`,
+  `derive_ca_total`, zero-dependency; Django `AssessmentComponent` +
+  `ComponentScore` models, migration `0013`, managed on the
+  school-settings page). Derived CA = weighted sum of component
+  percentages scaled to the CA maximum, rounded to two decimals.
+  Precedence: any recorded component score for a
+  student/subject/term/session means derived CA wins over manual CA
+  and is labelled (`†` in results/broadsheet/student pages,
+  `ca_source: "components"` in the API). Missing components are
+  excluded and weights renormalised — never zero; a recorded zero
+  counts in full. Score-grid component columns; `component:<name>`
+  CSV import/export columns (unknown components flagged in the dry
+  run and rejected before any write).
+- Tertiary GPA mode (core `eduassess.gpa`): subject credit units,
+  school-editable grade-point scale (labelled example 5.0 scale by
+  default), semester GPA and unit-weighted CGPA, `gpa-summary/`
+  page + CSV + `api/gpa-summary/`, and a GPA/CGPA section on
+  transcripts (HTML/PDF/CSV/API) when units are present. No units =
+  unchanged behaviour; no-data GPAs are `None`, never 0.
+- Intervention/remedial list (core `eduassess.intervention`):
+  below pass in configured core subjects, declining term trend and
+  attendance risk (explicit summary wins over the register), each
+  flag with reasons and denominators, thresholds school-configured
+  with labelled example defaults. Staff-only `interventions/` page
+  + CSV + `api/interventions/`; no guardian exposure.
+- Printable class lists (core `eduassess.class_lists`): register
+  list, blank score sheet (component columns when configured) and
+  seating list (alphabetical, or random with a deterministic seed
+  printed on the list), HTML + PDF with branding, teacher-scope
+  respected (`class-lists/`, `class-lists/print/`,
+  `class-lists/print.pdf`).
+- Additive backup sections for CA components and component scores;
+  subject credit units and GPA-scale/intervention settings ride
+  additively in existing sections (older backups restore unchanged).
+
+### Changed
+- Version 1.5.0 (single-sourced as before). `SECURITY.md`
+  supported line is now latest 1.5.x.
+
 ## [1.4.0] - 2026-12-17
 
 Additive minor release: no breaking changes to the frozen v1.0.0

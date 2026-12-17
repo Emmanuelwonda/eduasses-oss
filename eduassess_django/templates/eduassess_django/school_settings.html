@@ -42,4 +42,49 @@
   {{ form.as_p }}
   <button type="submit">{% trans "Save school settings" %}</button>
 </form>
+
+<h2>CA components</h2>
+<p>
+  Split CA into named components (for example Quiz 1, Assignment,
+  Class test), each with its own maximum and a weight within CA
+  (only the ratios matter). When a student has recorded component
+  scores for a subject, the derived CA total wins over the manual
+  CA mark and is labelled derived; missing components are excluded
+  and the remaining weights renormalised -- never treated as zero
+  (a recorded zero counts in full). With no components configured,
+  manual CA entry works exactly as before. Enter component marks on
+  the <a href="{% url 'eduassess:score_grid' %}">score grid</a> or via
+  <code>component:&lt;name&gt;</code> CSV columns.
+</p>
+{% if components %}
+<table>
+  <tr><th>Component</th><th>Maximum</th><th>Weight within CA</th><th></th></tr>
+  {% for component in components %}
+  <tr>
+    <td>{{ component.name }}</td>
+    <td>{{ component.max_score|floatformat:"-2" }}</td>
+    <td>{{ component.weight|floatformat:"-2" }}</td>
+    <td>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="delete_component">
+        <input type="hidden" name="component_id" value="{{ component.pk }}">
+        <button type="submit">Delete {{ component.name }}</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+<p>Deleting a component also deletes its recorded scores.</p>
+{% else %}
+<p>No CA components configured yet.</p>
+{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="action" value="add_component">
+  <label>Component name <input type="text" name="component_name" required maxlength="100" placeholder="Quiz 1"></label>
+  <label>Maximum <input type="text" name="component_max" required inputmode="decimal" placeholder="10"></label>
+  <label>Weight within CA <input type="text" name="component_weight" required inputmode="decimal" placeholder="20"></label>
+  <button type="submit">Add component</button>
+</form>
 {% endblock %}

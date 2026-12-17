@@ -500,6 +500,28 @@ class SchoolSettingsForm(forms.Form):
         label="Report footer text", max_length=300, required=False,
         help_text="Optional line at the foot of every report card.",
     )
+    # --- v1.5 GPA scale + intervention thresholds -------------------
+    gpa_scale = forms.CharField(
+        label="Grade-point scale (JSON)",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 6}),
+        help_text=(
+            '[{"label": "A", "minimum": 70, "maximum": 100, '
+            '"points": 5}, ...]. Blank = core example 5.0 scale '
+            "(an example, not any institution's scale -- set yours)."
+        ),
+    )
+    intervention_rules = forms.CharField(
+        label="Intervention rules (JSON)",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 6}),
+        help_text=(
+            '{"core_subjects": [...], "core_pass_mark": 40, '
+            '"decline_points": 10, "attendance_min_percent": 75}. '
+            "Blank = core example thresholds (no core subjects, so "
+            "the below-pass rule is off until you name them)."
+        ),
+    )
     promotion_rules = forms.CharField(
         label="Promotion rules (JSON)",
         required=False,
@@ -532,6 +554,12 @@ class SchoolSettingsForm(forms.Form):
     def clean_promotion_rules(self):
         return self._clean_json("promotion_rules", {})
 
+    def clean_gpa_scale(self):
+        return self._clean_json("gpa_scale", [])
+
+    def clean_intervention_rules(self):
+        return self._clean_json("intervention_rules", {})
+
     def clean(self):
         cleaned = super().clean()
         values = {
@@ -539,6 +567,7 @@ class SchoolSettingsForm(forms.Form):
             for field in (
                 "ca_weight", "exam_weight", "ca_max", "exam_max",
                 "grade_bands", "domain_traits", "promotion_rules",
+                "gpa_scale", "intervention_rules",
                 "school_name", "motto", "address", "primary_colour",
                 "logo_url", "report_layout", "show_domains",
                 "show_attendance", "show_remarks", "show_promotion",
@@ -560,6 +589,8 @@ class SchoolSettingsForm(forms.Form):
             for field in (
                 "ca_weight", "exam_weight", "ca_max", "exam_max",
                 "grade_bands", "domain_traits", "promotion_rules",
+                "gpa_scale", "intervention_rules",
+                "gpa_scale", "intervention_rules",
                 "school_name", "motto", "address", "primary_colour",
                 "logo_url", "report_layout", "show_domains",
                 "show_attendance", "show_remarks", "show_promotion",

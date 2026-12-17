@@ -1,6 +1,6 @@
 # Documentation index
 
-EduAssess OSS v1.4.0 builds additively on the v1.0.0 code/API
+EduAssess OSS v1.5.0 builds additively on the v1.0.0 code/API
 stability release. It is built and
 tested with synthetic data only, has no live school users yet, and the
 AI comment feature defaults to a labelled mock provider — see the
@@ -59,6 +59,10 @@ AI comment feature defaults to a labelled mock provider — see the
   audience/window announcements with recorded-only notifications,
   and comment-quality analytics with explicit denominators
   (v1.4.0).
+- [CA components, GPA mode, interventions & class lists](components-gpa-interventions-class-lists.md) —
+  component-derived CA with precedence/labelling, credit units and
+  GPA/CGPA, the staff-only intervention list, and printable
+  register/score-sheet/seating lists (v1.5.0).
 - [Deployment](deployment.md) — Docker/Render/Railway/VPS, env
   table, HTTPS and guardian-link notes, backups.
 

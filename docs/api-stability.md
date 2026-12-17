@@ -469,3 +469,46 @@ stable surface from 1.2.0:
 - Additive backup sections for guardian account links, release
   settings and announcements (older backups without them still
   restore; secrets remain excluded).
+
+## Additions in 1.5.0 (additive)
+
+1.5.0 is a minor release: everything frozen above and the
+1.1.0/1.2.0/1.3.0/1.4.0 additions are unchanged, and the following
+are **added** to the stable surface from 1.5.0:
+
+- Core modules `eduassess.components` (`AssessmentComponent`,
+  `DerivedCA`, `derive_ca_total`, `validate_components`,
+  `components_from_dicts`), `eduassess.gpa` (`GradePointBand`,
+  `EXAMPLE_GRADE_POINT_SCALE` — a labelled example 5.0 scale,
+  `CourseResult`, `semester_gpa`, `cumulative_gpa`,
+  `class_gpa_summary`, `grade_points_for`), `eduassess.intervention`
+  (`InterventionRules`, `EXAMPLE_INTERVENTION_RULES` — labelled
+  example thresholds, `flag_interventions`) and
+  `eduassess.class_lists` (`ClassListStudent`, `order_class_list`,
+  `render_class_list_html`, `render_class_list_pdf`), all pure and
+  zero-dependency, exported from `eduassess.__all__`. Missing CA
+  components are excluded and weights renormalised (never zero);
+  no-data GPA is `None`, never 0.
+- Additive keyword-only `SubjectScore.component_scores` /
+  `SubjectScore.credit_units`; CSV `component:<name>` and
+  `credit_units` columns (exported only when present, so the
+  historical CSV shape is unchanged otherwise).
+- Transcript GPA fields, present only when credit units are
+  supplied: entry `gpa`/`credit_units`/`quality_points`, transcript
+  `cgpa`/`total_credit_units`, matching CSV columns and
+  HTML/PDF lines.
+- Django `AssessmentComponent` + `ComponentScore` models
+  (migration `0013`), `Subject.credit_units`, and
+  `SchoolSettings.gpa_scale` / `intervention_rules` JSON settings.
+  Pages `interventions/` (+ CSV, staff only), `gpa-summary/`
+  (+ CSV) and `class-lists/` (+ printable HTML/PDF); API endpoints
+  `api/interventions/` and `api/gpa-summary/` (staff/API-key read
+  scope, never guardian-visible).
+- Additive result markers, present only when component scores
+  derive the CA: `"ca_source": "components"` per subject and
+  `"ca_derived_subjects"` in API results, `ca_derived_subjects` on
+  broadsheet rows.
+- Additive backup sections `assessment_components` and
+  `component_scores`, plus additive `credit_units` /
+  `gpa_scale` / `intervention_rules` fields in existing sections
+  (older backups without them still restore unchanged).

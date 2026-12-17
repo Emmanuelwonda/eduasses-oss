@@ -1,0 +1,58 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Class lists" %} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Printable class lists" %}</h1>
+<p>
+  Print a class register list (blank mark column), a blank score
+  sheet{% if components %} with a column per configured CA component
+  ({% for component in components %}{{ component.name }}{% if not forloop.last %}, {% endif %}{% endfor %})
+  plus exam and total{% else %} (CA, exam and total columns; configure
+  CA components in school settings for component columns){% endif %},
+  or a seating list. Seating is alphabetical, or shuffled with a
+  seed: the same seed and class always produce the same plan, and
+  the seed is printed on the list so it can be reproduced.
+  School branding is applied. Only active students are listed.
+</p>
+
+<form method="get" action="{% url 'eduassess:class_list_print' %}">
+  <p>
+    <label>Class
+      <select name="class_id" required>
+        <option value="">Choose a class</option>
+        {% for school_class in classes %}
+          <option value="{{ school_class.pk }}">{{ school_class }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>List
+      <select name="kind">
+        <option value="register">Register list</option>
+        <option value="score_sheet">Blank score sheet</option>
+        <option value="seating">Seating list</option>
+      </select>
+    </label>
+    <label>Subject (score sheet)
+      <select name="subject_id">
+        <option value="">No subject</option>
+        {% for subject in subjects %}
+          <option value="{{ subject.pk }}">{{ subject.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </p>
+  <p>
+    <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+    <label>Term <input type="text" name="term" value="{{ term }}"></label>
+    <label>Seating order
+      <select name="order">
+        <option value="alphabetical">Alphabetical</option>
+        <option value="random">Random (seeded)</option>
+      </select>
+    </label>
+    <label>Seed <input type="text" name="seed" placeholder="e.g. 7"></label>
+  </p>
+  <button type="submit">Printable HTML</button>
+  <button type="submit" formaction="{% url 'eduassess:class_list_pdf' %}">Download PDF</button>
+</form>
+{% endblock %}

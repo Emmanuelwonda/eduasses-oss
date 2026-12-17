@@ -22,14 +22,22 @@ class EduAssessDjangoConfig(AppConfig):
         from django.db.models.signals import post_delete, post_save
 
         from . import services
-        from .models import SchoolSettings, Score, Student
+        from .models import (
+            AssessmentComponent, ComponentScore, SchoolSettings, Score,
+            Student, Subject,
+        )
 
         def _bump(sender, instance, **kwargs):
             if kwargs.get("raw"):
                 return
             services.bump_cache_version()
 
-        for model in (Score, Student, SchoolSettings):
+        # v1.5: component configuration/scores and subject credit
+        # units change derived CA/GPA aggregates too.
+        for model in (
+            Score, Student, SchoolSettings, AssessmentComponent,
+            ComponentScore, Subject,
+        ):
             post_save.connect(
                 _bump, sender=model,
                 dispatch_uid=f"eduassess-cache-bump-save-{model.__name__}",

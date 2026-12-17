@@ -7,6 +7,9 @@ Include from a host project, e.g.::
 Staff views are gated by ``views.staff_required`` (HTML) and
 ``views.api_staff_required`` / ``views.api_auth_required`` (JSON API,
 403 JSON instead of a redirect; staff session or scoped API key).
+v1.5 adds ``interventions/`` (+ CSV/API, staff only -- never
+guardian-visible), ``gpa-summary/`` (+ CSV/API) and printable
+``class-lists/`` (register/score-sheet/seating HTML + PDF).
 The only public routes are ``guardian/<token>/`` and its PDF: the
 signed token is the sole identifier and every failure is a generic
 404 (see ``views.guardian_report``). v1.4 adds the guardian portal
@@ -26,8 +29,8 @@ limited to assigned classes (API-key requests are unaffected).
 from django.urls import path
 
 from . import (
-    comment_analytics_views, insights, moderation, portal,
-    promotion_batch, registers, views,
+    class_tools, comment_analytics_views, insights, moderation,
+    portal, promotion_batch, registers, views,
 )
 
 app_name = "eduassess"
@@ -104,6 +107,22 @@ urlpatterns = [
         insights.class_comparison_csv,
         name="class_comparison_csv",
     ),
+    # v1.5: intervention list (staff only), GPA summary, printable
+    # class lists.
+    path("interventions/", class_tools.interventions_page,
+         name="interventions"),
+    path("interventions.csv", class_tools.interventions_csv,
+         name="interventions_csv"),
+    path("gpa-summary/", class_tools.gpa_summary_page,
+         name="gpa_summary"),
+    path("gpa-summary.csv", class_tools.gpa_summary_csv,
+         name="gpa_summary_csv"),
+    path("class-lists/", class_tools.class_lists_page,
+         name="class_lists"),
+    path("class-lists/print/", class_tools.class_list_print,
+         name="class_list_print"),
+    path("class-lists/print.pdf", class_tools.class_list_pdf,
+         name="class_list_pdf"),
     path("broadsheet/", views.broadsheet_page, name="broadsheet"),
     path("broadsheet.xlsx", views.broadsheet_xlsx, name="broadsheet_xlsx"),
     path("results.xlsx", views.results_xlsx, name="results_xlsx"),
@@ -141,6 +160,16 @@ urlpatterns = [
         "api/simulator/",
         insights.api_grade_simulator,
         name="api_grade_simulator",
+    ),
+    path(
+        "api/interventions/",
+        class_tools.api_interventions,
+        name="api_interventions",
+    ),
+    path(
+        "api/gpa-summary/",
+        class_tools.api_gpa_summary,
+        name="api_gpa_summary",
     ),
     path(
         "api/students/<int:pk>/generate-comment/",

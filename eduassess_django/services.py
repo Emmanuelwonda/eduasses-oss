@@ -157,7 +157,8 @@ def summarise(results) -> dict:
 
 
 def result_to_dict(result, term: str = "", session: str = "",
-                   moderated_subjects=None) -> dict:
+                   moderated_subjects=None,
+                   component_subjects=None) -> dict:
     """JSON-serialisable dict for one core ``StudentResult``.
 
     v1.3 moderation marker (additive, present only when it applies
@@ -178,11 +179,22 @@ def result_to_dict(result, term: str = "", session: str = "",
             student_ids=[result.student_id],
         ).get(result.student_id, set())
     moderated = set(moderated_subjects or ())
+    # v1.5: subjects whose CA is derived from recorded component
+    # scores (derived CA wins over manual CA) are labelled
+    # "ca_source": "components", present only when it applies.
+    if component_subjects is None:
+        component_subjects = component_subject_map(
+            period_term, period_session,
+            student_ids=[result.student_id],
+        ).get(result.student_id, set())
+    derived = set(component_subjects or ())
     subjects = []
     for s in result.subjects:
         entry = {"subject": s.subject, "total": s.total, "grade": s.grade}
         if s.subject in moderated:
             entry["moderated"] = True
+        if s.subject in derived:
+            entry["ca_source"] = "components"
         subjects.append(entry)
     data = {
         "student_id": result.student_id,
@@ -198,6 +210,12 @@ def result_to_dict(result, term: str = "", session: str = "",
     marked = [s["subject"] for s in subjects if s.get("moderated")]
     if marked:
         data["moderated_subjects"] = marked
+    derived_marked = [
+        s["subject"] for s in subjects
+        if s.get("ca_source") == "components"
+    ]
+    if derived_marked:
+        data["ca_derived_subjects"] = derived_marked
     return data
 
 
@@ -469,6 +487,119 @@ def annotate_broadsheet_moderation(sheet, term: Optional[str] = None,
     return annotated
 
 
+# --- v1.5 CA components -----------------------------------------------------
+#
+# Precedence: any recorded ComponentScore for a student/subject/
+# term/session means the CA total derived from components (core
+# eduassess.components.derive_ca_total; missing components excluded
+# and weights renormalised, never zero) wins over the manually
+# entered CA mark, and the subject is labelled ca_source=
+# "components". No component scores = manual CA, exactly as before.
+
+def configured_components() -> tuple:
+    """Core AssessmentComponents from the stored configuration.
+
+    Empty tuple when none are configured (or the table is
+    unavailable, e.g. pre-v1.5 database): manual CA applies.
+    """
+    try:
+        from eduassess.components import AssessmentComponent
+
+        from .models import AssessmentComponent as ComponentRow
+
+        return tuple(
+            AssessmentComponent(
+                name=row.name, max_score=row.max_score,
+                weight=row.weight,
+            )
+            for row in ComponentRow.objects.all()
+        )
+    except Exception:
+        return ()
+
+
+def component_subject_map(term: Optional[str] = None,
+                          session: Optional[str] = "",
+                          student_ids=None) -> dict:
+    """``{student_id: {subject_name, ...}}`` with component scores.
+
+    The v1.5 twin of :func:`moderated_subject_map`: only subjects
+    with at least one recorded component score in the period are
+    marked (their CA is derived). Any failure returns ``{}``.
+    """
+    try:
+        from .models import ComponentScore
+
+        rows = ComponentScore.objects.filter(
+            term=normalise_term(term),
+            session=normalise_session(session),
+        )
+        if student_ids is not None:
+            rows = rows.filter(student__student_id__in=list(student_ids))
+        markers = {}
+        for student_id, subject_name in rows.values_list(
+            "student__student_id", "subject__name"
+        ).distinct():
+            markers.setdefault(student_id, set()).add(subject_name)
+        return markers
+    except Exception:
+        return {}
+
+
+def annotate_broadsheet_components(sheet, term: Optional[str] = None,
+                                   session: Optional[str] = "") -> dict:
+    """Add v1.5 ``ca_derived_subjects`` to broadsheet rows that have any.
+
+    Additive and present-only-when-applicable, like the moderation
+    annotation; rows are copied, never mutated.
+    """
+    markers = component_subject_map(term, session)
+    if not markers:
+        return sheet
+    rows = []
+    for row in sheet.get("rows", []):
+        marked = sorted(
+            markers.get(row.get("student_id"), set())
+            & set((row.get("scores") or {}).keys())
+        )
+        if marked:
+            row = dict(row)
+            row["ca_derived_subjects"] = marked
+        rows.append(row)
+    annotated = dict(sheet)
+    annotated["rows"] = rows
+    return annotated
+
+
+def _component_scores_by_subject(db_student, term, session) -> dict:
+    """``{subject_id: {component_name: score}}`` for one student/period."""
+    prefetched = getattr(
+        db_student, "_prefetched_objects_cache", {}
+    ).get("component_scores")
+    if prefetched is not None:
+        rows = [
+            row for row in prefetched
+            if row.term == term and row.session == session
+        ]
+    elif getattr(db_student, "pk", None) is None:
+        return {}
+    else:
+        try:
+            rows = list(
+                db_student.component_scores.filter(
+                    term=term, session=session
+                ).select_related("component")
+            )
+        except Exception:
+            return {}
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row.subject_id, {})[row.component.name] = (
+            row.score
+        )
+    return grouped
+
+
 def registered_subject_ids(db_student, term: Optional[str] = None,
                            session: Optional[str] = ""):
     """Registered ``Subject`` pks for a student/period, or ``None``.
@@ -547,7 +678,8 @@ def derived_attendance_summary(db_student, term: Optional[str] = None,
 
 
 def student_to_core(db_student, term: Optional[str] = None,
-                    session: Optional[str] = "") -> CoreStudent:
+                    session: Optional[str] = "",
+                    components=None) -> CoreStudent:
     """Convert one ``Student`` row (plus its scores for term/session) to core.
 
     v1.2: when subject registrations exist for the student in this
@@ -555,6 +687,12 @@ def student_to_core(db_student, term: Optional[str] = None,
     here, so results, broadsheet, analytics and report cards all
     count registered subjects only. The score rows themselves stay
     stored. With no registrations, behaviour is exactly pre-v1.2.
+
+    v1.5: when component scores are recorded for a subject, the CA
+    derived from them (scaled to that score row's CA maximum) wins
+    over the manual CA mark. ``components`` may carry the configured
+    core components (``ranked_results`` fetches them once for the
+    cohort); when omitted they are read from the database.
     """
     term = normalise_term(term)
     session = normalise_session(session)
@@ -581,6 +719,36 @@ def student_to_core(db_student, term: Optional[str] = None,
     registered = registered_subject_ids(db_student, term, session)
     if registered is not None:
         rows = [row for row in rows if row.subject_id in registered]
+    # v1.5 derived-CA precedence (see configured_components).
+    if components is None:
+        components = configured_components()
+    if components and rows:
+        from eduassess.components import derive_ca_total
+
+        by_subject = _component_scores_by_subject(
+            db_student, term, session
+        )
+        if by_subject:
+            derived_rows = []
+            for row in rows:
+                recorded = by_subject.get(row.subject_id)
+                if not recorded:
+                    derived_rows.append(row)
+                    continue
+                derived = derive_ca_total(
+                    recorded, components, row.ca_max
+                )
+                if derived is None:
+                    derived_rows.append(row)
+                    continue
+                derived_rows.append({
+                    "subject": row.subject.name,
+                    "ca_score": derived.total,
+                    "exam_score": row.exam_score,
+                    "ca_max": row.ca_max,
+                    "exam_max": row.exam_max,
+                })
+            rows = derived_rows
     class_name = db_student.school_class.name if db_student.school_class_id else ""
     return score_rows_to_core_student(
         db_student.student_id, db_student.full_name, class_name, rows,
@@ -602,7 +770,9 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
     """
     from django.db.models import Prefetch
 
-    from .models import Score, Student, StudentSubjectRegistration
+    from .models import (
+        ComponentScore, Score, Student, StudentSubjectRegistration,
+    )
 
     term = normalise_term(term)
     session = normalise_session(session)
@@ -627,6 +797,16 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
                     term=term, session=session
                 ),
             ),
+            # v1.5: this period's CA component scores, so derived-CA
+            # precedence does not become one query per student.
+            Prefetch(
+                "component_scores",
+                queryset=(
+                    ComponentScore.objects.filter(
+                        term=term, session=session
+                    ).select_related("component")
+                ),
+            ),
         )
     )
     if school_class_id:
@@ -635,7 +815,11 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
         students = students.filter(
             school_class_id__in=assigned_class_ids(user)
         )
-    core_students = [student_to_core(s, term, session) for s in students]
+    components = configured_components()
+    core_students = [
+        student_to_core(s, term, session, components=components)
+        for s in students
+    ]
     return compute_ranked(core_students, config)
 
 
@@ -668,10 +852,22 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
     duplicated, so re-importing a corrected CSV is safe. A term/session
     carried on a core student (from the CSV's term/session columns)
     wins over the ``term``/``session`` arguments, which are fallbacks.
+
+    v1.5: ``component:<name>`` CSV columns (carried as
+    ``SubjectScore.component_scores``) import as ComponentScore rows
+    -- the component must already be configured in school settings,
+    because the CSV carries no maximum/weight; an unknown component
+    name or an out-of-range mark rejects the whole import before
+    anything is written. A ``credit_units`` column sets the
+    subject's credit units (absent/blank leaves stored units alone).
+    Counts gain a ``component_scores`` key.
     """
     from django.db import transaction
 
-    from .models import SchoolClass, Score, Student, Subject
+    from .models import (
+        AssessmentComponent, ComponentScore, SchoolClass, Score,
+        Student, Subject,
+    )
 
     fallback_term = normalise_term(term)
     fallback_session = normalise_session(session)
@@ -682,7 +878,32 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
     validate_import_scope(
         core_students, actor, term=fallback_term, session=fallback_session
     )
-    counts = {"students": 0, "scores": 0, "classes": 0, "subjects": 0}
+    # v1.5: validate component columns before writing anything.
+    component_by_key = {
+        row.name.casefold(): row
+        for row in AssessmentComponent.objects.all()
+    }
+    for core_student in core_students:
+        for score in core_student.scores:
+            for name, value in getattr(score, "component_scores", ()):
+                component = component_by_key.get(name.casefold())
+                if component is None:
+                    raise ValueError(
+                        f"unknown CA component {name!r}: configure it "
+                        "in school settings before importing "
+                        "component columns (nothing was imported)"
+                    )
+                if not 0 <= value <= component.max_score:
+                    raise ValueError(
+                        f"component {component.name!r} score {value:g} "
+                        f"for student {core_student.student_id} is "
+                        f"outside 0..{component.max_score:g} "
+                        "(nothing was imported)"
+                    )
+    counts = {
+        "students": 0, "scores": 0, "classes": 0, "subjects": 0,
+        "component_scores": 0,
+    }
     periods = set()
     with transaction.atomic():
         for core_student in core_students:
@@ -707,7 +928,16 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
             )
             counts["students"] += 1
             for score in core_student.scores:
-                subject, created = Subject.objects.get_or_create(name=score.subject)
+                units = getattr(score, "credit_units", None)
+                if units is not None:
+                    subject, created = Subject.objects.update_or_create(
+                        name=score.subject,
+                        defaults={"credit_units": units},
+                    )
+                else:
+                    subject, created = Subject.objects.get_or_create(
+                        name=score.subject
+                    )
                 counts["subjects"] += int(created)
                 Score.objects.update_or_create(
                     student=student,
@@ -722,6 +952,18 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
                     },
                 )
                 counts["scores"] += 1
+                for name, value in getattr(
+                    score, "component_scores", ()
+                ):
+                    ComponentScore.objects.update_or_create(
+                        student=student,
+                        subject=subject,
+                        component=component_by_key[name.casefold()],
+                        term=term,
+                        session=session,
+                        defaults={"score": value},
+                    )
+                    counts["component_scores"] += 1
         _write_audit(
             f"{source}_import" if source in ("csv", "xlsx") else "csv_import",
             actor=actor,
@@ -1325,6 +1567,55 @@ def _registration_warnings(core_students, term=None, session="") -> list:
     return warnings
 
 
+def _component_warnings(core_students) -> list:
+    """Advisory warnings for unconfigured ``component:`` columns (v1.5).
+
+    The import itself rejects unknown components before writing; the
+    dry run flags them as warnings (never affecting ``valid``, like
+    the registration warnings) so staff see the problem first.
+    """
+    names = {
+        name
+        for student in core_students or []
+        for score in student.scores
+        for name, _value in getattr(score, "component_scores", ())
+    }
+    if not names:
+        return []
+    try:
+        from django.apps import apps
+        from django.conf import settings
+
+        if not settings.configured or not apps.ready:
+            return []
+        from .models import AssessmentComponent
+
+        configured = {
+            name.casefold()
+            for name in AssessmentComponent.objects.values_list(
+                "name", flat=True
+            )
+        }
+    except Exception:
+        return []
+    return [
+        {
+            "student_id": "",
+            "subject": "",
+            "term": "",
+            "session": "",
+            "message": (
+                f"CA component {name!r} is not configured in school "
+                "settings; importing this file will be rejected "
+                "until it is configured (the CSV carries no "
+                "maximum/weight for it)"
+            ),
+        }
+        for name in sorted(names)
+        if name.casefold() not in configured
+    ]
+
+
 def dry_run_csv(text: str, term=None, session="") -> dict:
     """Validate CSV text without importing: row errors, counts, valid flag.
 
@@ -1337,9 +1628,10 @@ def dry_run_csv(text: str, term=None, session="") -> dict:
     from eduassess.csv_io import validate_students_csv
 
     report = validate_students_csv(text)
+    parsed = _parsed_core_students_csv(text)
     report["warnings"] = _registration_warnings(
-        _parsed_core_students_csv(text), term=term, session=session
-    )
+        parsed, term=term, session=session
+    ) + _component_warnings(parsed)
     return report
 
 
@@ -1550,7 +1842,12 @@ def promotion_list(term: Optional[str] = None, session: Optional[str] = "",
 
 
 def transcript_for_student(db_student, config: Optional[GradingConfig] = None):
-    """Core cumulative Transcript across every recorded term/session."""
+    """Core cumulative Transcript across every recorded term/session.
+
+    v1.5: when subjects carry credit units, the transcript gains a
+    semester-GPA section per term and a CGPA; with no units it is
+    exactly the pre-v1.5 transcript.
+    """
     from eduassess.transcript import build_transcript
 
     periods = (
@@ -1564,7 +1861,203 @@ def transcript_for_student(db_student, config: Optional[GradingConfig] = None):
     ]
     if not results:
         results = [result_for_student(db_student, DEFAULT_TERM, config)]
+    units = subject_credit_units()
+    if units:
+        return build_transcript(
+            results, credit_units=units,
+            grade_point_scale=grade_point_scale(),
+        )
     return build_transcript(results)
+
+
+# --- v1.5 tertiary GPA summary + intervention list -------------------------
+#
+# Staff-only surfaces (the views enforce it; guardians never see
+# either). GPA figures come from the core (eduassess.gpa) over the
+# ordinary ranked results, so component-derived CA and registered-
+# subject filtering already apply. Intervention flags come from the
+# core rules (eduassess.intervention) over current-period subject
+# totals, recorded term averages and attendance (explicit summary
+# wins over the daily register, the established precedence).
+
+def class_gpa_summary_data(term=None, session="", school_class_id=None,
+                           user=None) -> dict:
+    """Per-student semester GPA + class summary for a period.
+
+    ``has_credit_units`` is False when no subject carries units --
+    callers show the not-configured state and behaviour is otherwise
+    unchanged. Students with no unit-bearing subjects get
+    ``gpa: None`` (no data, never 0) and stay out of the summary
+    denominator, which is stated in ``summary``.
+    """
+    from eduassess.gpa import (
+        CourseResult, class_gpa_summary, semester_gpa,
+    )
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    units = subject_credit_units()
+    scale = grade_point_scale()
+    results = ranked_results(
+        term, school_class_id=school_class_id, session=session,
+        user=user,
+    )
+    rows = []
+    for result in results:
+        semester = semester_gpa(
+            [
+                CourseResult(
+                    subject=s.subject, total=s.total,
+                    credit_units=units.get(s.subject),
+                )
+                for s in result.subjects
+            ],
+            scale,
+        )
+        rows.append({
+            "student_id": result.student_id,
+            "name": result.name,
+            "class_name": result.class_name,
+            "average": result.average if result.subjects else None,
+            "gpa": semester.gpa,
+            "credit_units": semester.total_credit_units,
+            "quality_points": round(semester.quality_points, 4),
+            "excluded_subjects": list(semester.excluded_subjects),
+        })
+    return {
+        "term": term,
+        "session": session,
+        "has_credit_units": bool(units),
+        "scale_is_example": not (
+            effective_school_settings().get("gpa_scale")
+        ),
+        "rows": rows,
+        "summary": class_gpa_summary([row["gpa"] for row in rows]),
+    }
+
+
+def _attendance_for_students(student_pks, term, session) -> dict:
+    """``{student_pk: (present, total)}``; explicit summary wins.
+
+    Present counts present + late from the daily register (the
+    established counting rules); an explicit ``Attendance`` summary
+    row for the period takes precedence over the register.
+    """
+    from django.db.models import Count
+
+    from .models import Attendance, AttendanceRecord
+
+    attendance = {}
+    register = {}
+    for row in AttendanceRecord.objects.filter(
+        student_id__in=student_pks, term=term, session=session
+    ).values("student_id", "status").annotate(n=Count("id")):
+        entry = register.setdefault(row["student_id"], [0, 0])
+        entry[1] += row["n"]
+        if row["status"] in ("present", "late"):
+            entry[0] += row["n"]
+    for pk, (present, total) in register.items():
+        if total:
+            attendance[pk] = (present, total)
+    for row in Attendance.objects.filter(
+        student_id__in=student_pks, term=term, session=session
+    ):
+        attendance[row.student_id] = (row.days_present, row.total_days)
+    return attendance
+
+
+def intervention_list_data(term=None, session="", school_class_id=None,
+                           user=None) -> dict:
+    """Flagged students with reasons + denominators for a period.
+
+    Trend inputs are the recorded term averages up to and including
+    the selected period (chronological by session/term label);
+    students with no scores in a term contribute no average for it.
+    ``students_assessed`` is the ranked cohort size for the period.
+    """
+    from eduassess.intervention import (
+        InterventionStudent, TermAverage, flag_interventions,
+    )
+
+    from .models import Score, Student
+
+    term = normalise_term(term)
+    session = normalise_session(session)
+    rules = intervention_rules()
+    results = ranked_results(
+        term, school_class_id=school_class_id, session=session,
+        user=user,
+    )
+    students_by_id = {
+        row.student_id: row
+        for row in Student.objects.filter(
+            student_id__in=[r.student_id for r in results]
+        )
+    }
+    # Recorded periods up to the selected one, for trend averages.
+    periods = sorted({
+        (row_session, row_term)
+        for row_session, row_term in Score.objects.filter(
+            student__student_id__in=[r.student_id for r in results]
+        ).values_list("session", "term").distinct()
+        if (row_session, row_term) <= (session, term)
+    })
+    if (session, term) not in periods:
+        periods.append((session, term))
+        periods.sort()
+    averages = {}  # student_id -> [TermAverage]
+    for period_session, period_term in periods:
+        if (period_session, period_term) == (session, term):
+            period_results = results
+        else:
+            period_results = ranked_results(
+                period_term, school_class_id=school_class_id,
+                session=period_session, user=user,
+            )
+        for result in period_results:
+            if result.subjects:
+                averages.setdefault(result.student_id, []).append(
+                    TermAverage(
+                        session=period_session, term=period_term,
+                        average=result.average,
+                    )
+                )
+    attendance = _attendance_for_students(
+        [row.pk for row in students_by_id.values()], term, session
+    )
+    inputs = []
+    for result in results:
+        db_student = students_by_id.get(result.student_id)
+        present_total = (
+            attendance.get(db_student.pk) if db_student else None
+        )
+        inputs.append(InterventionStudent(
+            student_id=result.student_id,
+            name=result.name,
+            class_name=result.class_name,
+            subject_totals=tuple(
+                (s.subject, s.total) for s in result.subjects
+            ),
+            term_averages=tuple(averages.get(result.student_id, ())),
+            attendance_present=(
+                present_total[0] if present_total else None
+            ),
+            attendance_total=(
+                present_total[1] if present_total else None
+            ),
+        ))
+    flags = flag_interventions(inputs, rules)
+    return {
+        "term": term,
+        "session": session,
+        "rules": rules.to_dict(),
+        "rules_are_examples": not (
+            effective_school_settings().get("intervention_rules")
+        ),
+        "students_assessed": len(results),
+        "flagged": len(flags),
+        "flags": [flag.to_dict() for flag in flags],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2259,6 +2752,46 @@ def validate_promotion_rules(value) -> dict:
     return cleaned
 
 
+def validate_gpa_scale(value) -> list:
+    """Normalise a grade-point scale to JSON-ready dicts (v1.5).
+
+    ``[]``/``None`` means "use the core example 5.0 scale" (labelled
+    an example, not any institution's scale). Otherwise the core
+    rules apply: unique labels, bounds within 0..100, no overlaps,
+    points not negative.
+    """
+    if value is None or value == []:
+        return []
+    from eduassess.gpa import grade_point_scale_from_dicts
+
+    return [
+        band.to_dict()
+        for band in grade_point_scale_from_dicts(value)
+    ]
+
+
+def validate_intervention_rules(value) -> dict:
+    """Normalise intervention thresholds (v1.5); ``{}`` = examples.
+
+    Known keys only (``core_subjects``, ``core_pass_mark``,
+    ``decline_points``, ``attendance_min_percent``); the core
+    ``InterventionRules`` validation is the rule set.
+    """
+    if value is None or value == {}:
+        return {}
+    from eduassess.intervention import intervention_rules_from_dict
+
+    rules = intervention_rules_from_dict(value)
+    cleaned = {}
+    if "core_subjects" in value:
+        cleaned["core_subjects"] = list(rules.core_subjects)
+    for key in ("core_pass_mark", "decline_points",
+                "attendance_min_percent"):
+        if key in value:
+            cleaned[key] = getattr(rules, key)
+    return cleaned
+
+
 def school_settings_errors(values) -> dict:
     """Field -> [messages] for school-settings values; ``{}`` if valid.
 
@@ -2296,6 +2829,9 @@ def school_settings_errors(values) -> dict:
         ("grade_bands", validate_grade_bands),
         ("domain_traits", validate_domain_traits),
         ("promotion_rules", validate_promotion_rules),
+        # v1.5: grade-point scale + intervention thresholds.
+        ("gpa_scale", validate_gpa_scale),
+        ("intervention_rules", validate_intervention_rules),
     ):
         if field in values:
             try:
@@ -2331,6 +2867,15 @@ def clean_school_settings(values) -> dict:
             values.get("promotion_rules")
         ),
     }
+    # v1.5 GPA scale / intervention rules likewise: included only
+    # when supplied, so restoring a pre-v1.5 backup leaves the
+    # stored values untouched instead of resetting them.
+    if "gpa_scale" in values:
+        cleaned["gpa_scale"] = validate_gpa_scale(values.get("gpa_scale"))
+    if "intervention_rules" in values:
+        cleaned["intervention_rules"] = validate_intervention_rules(
+            values.get("intervention_rules")
+        )
     # Branding/layout are included only when the caller supplied any
     # of them, so restoring a pre-v0.8 backup (which has none) leaves
     # the stored branding untouched instead of resetting it.
@@ -2373,6 +2918,11 @@ def effective_school_settings() -> dict:
         "grade_bands": _setting("EDUASSESS_GRADE_BANDS", None),
         "domain_traits": _setting("EDUASSESS_DOMAIN_TRAITS", None),
         "promotion_rules": _setting("EDUASSESS_PROMOTION_RULES", None),
+        # v1.5 (additive keys; empty = labelled core examples).
+        "gpa_scale": _setting("EDUASSESS_GPA_SCALE", None),
+        "intervention_rules": _setting(
+            "EDUASSESS_INTERVENTION_RULES", None
+        ),
     }
     source = (
         "django_settings"
@@ -2406,7 +2956,15 @@ def effective_school_settings() -> dict:
             merged = dict(values["promotion_rules"] or {})
             merged.update(row.promotion_rules)
             values["promotion_rules"] = merged
+        if getattr(row, "gpa_scale", None):
+            values["gpa_scale"] = row.gpa_scale
+        if getattr(row, "intervention_rules", None):
+            merged = dict(values["intervention_rules"] or {})
+            merged.update(row.intervention_rules)
+            values["intervention_rules"] = merged
     cleaned = clean_school_settings(values)
+    cleaned.setdefault("gpa_scale", [])
+    cleaned.setdefault("intervention_rules", {})
     if not cleaned["grade_bands"]:
         cleaned["grade_bands"] = default_grade_bands()
     cleaned["source"] = source
@@ -2435,6 +2993,46 @@ def score_maximums() -> tuple:
     """Effective ``(ca_max, exam_max)`` for new score entry."""
     effective = effective_school_settings()
     return effective["ca_max"], effective["exam_max"]
+
+
+def grade_point_scale() -> tuple:
+    """Effective core grade-point scale (v1.5).
+
+    The school's configured scale, or the labelled core example 5.0
+    scale when none is configured.
+    """
+    from eduassess.gpa import (
+        EXAMPLE_GRADE_POINT_SCALE, grade_point_scale_from_dicts,
+    )
+
+    configured = effective_school_settings().get("gpa_scale") or []
+    if not configured:
+        return EXAMPLE_GRADE_POINT_SCALE
+    return grade_point_scale_from_dicts(configured)
+
+
+def intervention_rules():
+    """Effective core InterventionRules (v1.5; examples by default)."""
+    from eduassess.intervention import intervention_rules_from_dict
+
+    return intervention_rules_from_dict(
+        effective_school_settings().get("intervention_rules") or {}
+    )
+
+
+def subject_credit_units() -> dict:
+    """``{subject_name: credit_units}`` for subjects carrying units."""
+    try:
+        from .models import Subject
+
+        return {
+            name: units
+            for name, units in Subject.objects.filter(
+                credit_units__isnull=False
+            ).values_list("name", "credit_units")
+        }
+    except Exception:
+        return {}
 
 
 def save_school_settings(values, actor=None):
@@ -2593,9 +3191,15 @@ def score_grid_rows(school_class, subject, term=None, session="") -> list:
 
     Every student in the class is listed (active or not), ordered by
     name; ``ca_value``/``exam_value`` are display strings (blank when
-    no score is stored yet).
+    no score is stored yet). v1.5 additive keys: ``component_values``
+    maps component pk -> display string for recorded component
+    scores, and ``derived_ca`` is the component-derived CA total
+    (scaled to the effective CA maximum) or ``None`` -- when present
+    it wins over the manual CA cell and the grid labels it so.
     """
-    from .models import Score, Student
+    from .models import (
+        AssessmentComponent, ComponentScore, Score, Student,
+    )
 
     term = normalise_term(term)
     session = normalise_session(session)
@@ -2603,6 +3207,7 @@ def score_grid_rows(school_class, subject, term=None, session="") -> list:
         Student.objects.filter(school_class=school_class)
         .order_by("full_name", "student_id")
     )
+    component_config = list(AssessmentComponent.objects.all())
     existing = {
         score.student_id: score
         for score in Score.objects.filter(
@@ -2610,9 +3215,34 @@ def score_grid_rows(school_class, subject, term=None, session="") -> list:
             term=term, session=session,
         )
     }
+    components = configured_components()
+    component_rows = {}
+    if components:
+        for row in ComponentScore.objects.filter(
+            student__in=students, subject=subject,
+            term=term, session=session,
+        ).select_related("component"):
+            component_rows.setdefault(row.student_id, {})[
+                row.component_id
+            ] = row
+    ca_max, _exam_max = score_maximums()
     rows = []
     for student in students:
         score = existing.get(student.pk)
+        recorded = component_rows.get(student.pk, {})
+        derived_ca = None
+        if recorded:
+            from eduassess.components import derive_ca_total
+
+            derived = derive_ca_total(
+                {
+                    row.component.name: row.score
+                    for row in recorded.values()
+                },
+                components,
+                score.ca_max if score else ca_max,
+            )
+            derived_ca = derived.total if derived else None
         rows.append({
             "student": student,
             "student_pk": student.pk,
@@ -2623,6 +3253,24 @@ def score_grid_rows(school_class, subject, term=None, session="") -> list:
             "exam_value": _format_mark(score.exam_score) if score else "",
             "existing_ca": score.ca_score if score else None,
             "existing_exam": score.exam_score if score else None,
+            "component_values": {
+                component_id: _format_mark(row.score)
+                for component_id, row in recorded.items()
+            },
+            # Template-ready cells (dict lookup by pk is awkward in
+            # Django templates).
+            "component_cells": [
+                {
+                    "component_id": component.pk,
+                    "name": component.name,
+                    "max_score": component.max_score,
+                    "value": _format_mark(
+                        recorded[component.pk].score
+                    ) if component.pk in recorded else "",
+                }
+                for component in component_config
+            ],
+            "derived_ca": derived_ca,
         })
     return rows
 
@@ -2636,30 +3284,109 @@ def save_score_grid(school_class, subject, term, session, posted,
     a forged student id saves nothing. Cell maximums come from the
     effective school settings. One audit entry records the batch
     (actor, class, subject, period, saved/skipped/error counts).
+
+    v1.5: ``comp_<component_pk>_<student_pk>`` cells save component
+    scores (blank = leave unchanged, never zero; invalid cells are
+    reported per student/component and that component cell is not
+    saved). A row whose CA cell is blank but which has recorded or
+    submitted component scores uses the derived CA total, so
+    component entry alone (plus exam) creates a complete score.
+    Component scores save even when the exam cell is still blank and
+    no Score row exists yet -- the subject joins results once an
+    exam mark is entered. The report gains ``component_saved``.
     """
     from django.db import transaction
 
-    from .models import Score, Student
+    from .models import AssessmentComponent, ComponentScore, Score
 
     term = normalise_term(term)
     session = normalise_session(session)
     ca_max, exam_max = score_maximums()
     rows = score_grid_rows(school_class, subject, term, session)
-    entries = [
-        {
+    component_rows = list(AssessmentComponent.objects.all())
+    components = configured_components()
+    # Parse component cells first: merged recorded+submitted marks
+    # decide the derived CA used when the manual CA cell is blank.
+    component_errors = []
+    component_saves = []  # (student_pk, component row, value)
+    derived_by_student = {}
+    for row in rows:
+        merged = {}
+        for component in component_rows:
+            existing_value = row["component_values"].get(component.pk)
+            if existing_value not in (None, ""):
+                merged[component.name] = float(existing_value)
+            raw = posted.get(
+                f"comp_{component.pk}_{row['student_pk']}"
+            )
+            value, error = parse_score_cell(
+                raw, component.max_score,
+                f"{component.name} score",
+            )
+            if error:
+                component_errors.append({
+                    "student_pk": row["student_pk"],
+                    "student_id": row["student_id"],
+                    "name": row["name"],
+                    "field": f"component:{component.name}",
+                    "message": error,
+                })
+            elif value is not None:
+                merged[component.name] = value
+                component_saves.append(
+                    (row["student_pk"], component, value)
+                )
+        if merged and components:
+            from eduassess.components import derive_ca_total
+
+            derived = derive_ca_total(merged, components, ca_max)
+            if derived is not None:
+                derived_by_student[row["student_pk"]] = derived.total
+    entries = []
+    for row in rows:
+        ca_cell = posted.get(f"ca_{row['student_pk']}")
+        if (ca_cell is None or str(ca_cell).strip() == "") and (
+            row["student_pk"] in derived_by_student
+        ):
+            # Derived CA fills the blank manual cell (and is stored
+            # as the manual fallback, so removing components later
+            # keeps the last derived total rather than losing CA).
+            ca_cell = str(derived_by_student[row["student_pk"]])
+        entries.append({
             "student_pk": row["student_pk"],
             "student_id": row["student_id"],
             "name": row["name"],
-            "ca": posted.get(f"ca_{row['student_pk']}"),
+            "ca": ca_cell,
             "exam": posted.get(f"exam_{row['student_pk']}"),
             "existing_ca": row["existing_ca"],
             "existing_exam": row["existing_exam"],
-        }
-        for row in rows
-    ]
+        })
     outcome = validate_score_grid_entries(entries, ca_max, exam_max)
+    # A row with component marks but no exam yet is not an error:
+    # the component scores save and the Score row waits for exam.
+    if component_saves:
+        component_students = {pk for pk, _c, _v in component_saves}
+        kept_errors = []
+        for error in outcome["errors"]:
+            if (
+                error["student_pk"] in component_students
+                and error["field"] == "exam"
+                and "blank" in error["message"]
+            ):
+                continue
+            kept_errors.append(error)
+        outcome["errors"] = kept_errors
     students_by_pk = {row["student_pk"]: row["student"] for row in rows}
     with transaction.atomic():
+        for student_pk, component, value in component_saves:
+            ComponentScore.objects.update_or_create(
+                student=students_by_pk[student_pk],
+                subject=subject,
+                component=component,
+                term=term,
+                session=session,
+                defaults={"score": value},
+            )
         for entry in outcome["valid"]:
             Score.objects.update_or_create(
                 student=students_by_pk[entry["student_pk"]],
@@ -2680,16 +3407,18 @@ def save_score_grid(school_class, subject, term, session, posted,
                 f"Score grid: class {school_class} (id "
                 f"{school_class.pk}), subject {subject.name}, "
                 f"{session} {term}: saved {len(outcome['valid'])}, "
+                f"component scores {len(component_saves)}, "
                 f"skipped {outcome['skipped']}, "
-                f"errors {len(outcome['errors'])}."
+                f"errors {len(outcome['errors']) + len(component_errors)}."
             ).replace("  ", " "),
         )
-    if outcome["valid"]:
+    if outcome["valid"] or component_saves:
         bump_cache_version()
     return {
         "saved": len(outcome["valid"]),
+        "component_saved": len(component_saves),
         "skipped": outcome["skipped"],
-        "errors": outcome["errors"],
+        "errors": outcome["errors"] + component_errors,
         "ca_max": ca_max,
         "exam_max": exam_max,
         "term": term,
@@ -2831,6 +3560,12 @@ BACKUP_SECTIONS = (
     # when that user exists, otherwise empty). Old backups without
     # these sections still restore.
     "guardian_profiles", "report_releases", "announcements",
+    # v1.5 CA component configuration + recorded component scores
+    # (natural keys). Subject credit units and the GPA-scale /
+    # intervention-rule settings ride additively inside the existing
+    # subjects/school_settings sections. Old backups without these
+    # sections/fields still restore unchanged.
+    "assessment_components", "component_scores",
     "school_settings", "audit",
 )
 
@@ -2851,10 +3586,11 @@ def export_backup(include_audit: bool = True) -> dict:
     from eduassess import __version__ as app_version
 
     from .models import (
-        Announcement, Attendance, AttendanceRecord, AuditLog,
-        CommentApproval, DomainRating, GuardianProfile,
-        ModerationRecord, PromotionDecision, PromotionRecord, Remark,
-        ReportRelease, SchoolClass, SchoolSettings, Score, Student,
+        Announcement, AssessmentComponent, Attendance,
+        AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
+        DomainRating, GuardianProfile, ModerationRecord,
+        PromotionDecision, PromotionRecord, Remark, ReportRelease,
+        SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
 
@@ -2865,7 +3601,11 @@ def export_backup(include_audit: bool = True) -> dict:
             for row in SchoolClass.objects.all()
         ],
         "subjects": [
-            {"name": row.name, "code": row.code}
+            {
+                "name": row.name, "code": row.code,
+                # v1.5 additive: tertiary credit units (null = none).
+                "credit_units": row.credit_units,
+            }
             for row in Subject.objects.all()
         ],
         "students": [
@@ -3135,9 +3875,34 @@ def export_backup(include_audit: bool = True) -> dict:
                 "show_promotion": settings_row.show_promotion,
                 "show_position": settings_row.show_position,
                 "report_footer_text": settings_row.report_footer_text,
+                # v1.5 additive settings.
+                "gpa_scale": settings_row.gpa_scale,
+                "intervention_rules": settings_row.intervention_rules,
             }
             if settings_row is not None else None
         ),
+        "assessment_components": [
+            {
+                "name": row.name,
+                "max_score": row.max_score,
+                "weight": row.weight,
+                "sort_order": row.sort_order,
+            }
+            for row in AssessmentComponent.objects.all()
+        ],
+        "component_scores": [
+            {
+                "student_id": row.student.student_id,
+                "subject_name": row.subject.name,
+                "component_name": row.component.name,
+                "term": row.term,
+                "session": row.session,
+                "score": row.score,
+            }
+            for row in ComponentScore.objects.select_related(
+                "student", "subject", "component"
+            )
+        ],
         "audit": [
             {
                 "action": row.action,
@@ -3243,10 +4008,11 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
     from django.db import transaction
 
     from .models import (
-        Announcement, Attendance, AttendanceRecord, AuditLog,
-        CommentApproval, DomainRating, GuardianProfile,
-        ModerationRecord, PromotionDecision, PromotionRecord, Remark,
-        ReportRelease, SchoolClass, SchoolSettings, Score, Student,
+        Announcement, AssessmentComponent, Attendance,
+        AttendanceRecord, AuditLog, CommentApproval, ComponentScore,
+        DomainRating, GuardianProfile, ModerationRecord,
+        PromotionDecision, PromotionRecord, Remark, ReportRelease,
+        SchoolClass, SchoolSettings, Score, Student,
         StudentSubjectRegistration, Subject, TeacherAssignment,
     )
 
@@ -3383,6 +4149,17 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 "title", "publish_at", "created_at"
             )
         },
+        "assessment_components": set(
+            AssessmentComponent.objects.values_list("name", flat=True)
+        ),
+        "component_scores": {
+            (sid, subject, component, term, session)
+            for sid, subject, component, term, session in
+            ComponentScore.objects.values_list(
+                "student__student_id", "subject__name",
+                "component__name", "term", "session",
+            )
+        },
         "audit": {
             (action, label, sid, detail, _iso_or_none(created))
             for action, label, sid, detail, created in
@@ -3458,10 +4235,22 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                 code = None
             elif code:
                 subject_code_owner[code] = name
+            credit_units = record.get("credit_units")
+            if credit_units is not None and (
+                not _is_number(credit_units) or credit_units <= 0
+            ):
+                report["errors"].append(
+                    f"subjects[{index}]: credit_units must be a "
+                    "positive number or null"
+                )
+                continue
             note("subjects", name, dict(record), index)
             if not dry_run:
+                defaults = {"code": code}
+                if "credit_units" in record:
+                    defaults["credit_units"] = credit_units
                 Subject.objects.update_or_create(
-                    name=name, defaults={"code": code}
+                    name=name, defaults=defaults
                 )
         # -- students ------------------------------------------------
         for index, record in enumerate(records("students")):
@@ -4247,6 +5036,99 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                     Announcement.objects.filter(pk=row.pk).update(
                         created_at=created_at
                     )
+        # -- v1.5 CA components (absent in old backups) --------------
+        component_maximums = {
+            name: maximum
+            for name, maximum in AssessmentComponent.objects.values_list(
+                "name", "max_score"
+            )
+        }
+        for index, record in enumerate(records("assessment_components")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                name = _backup_str(record, "name")
+                if not name:
+                    raise ValueError("name must not be empty")
+                max_score = record.get("max_score")
+                weight = record.get("weight")
+                if not _is_number(max_score) or max_score <= 0:
+                    raise ValueError("max_score must be positive")
+                if not _is_number(weight) or weight <= 0:
+                    raise ValueError("weight must be positive")
+                sort_order = record.get("sort_order", 0)
+                if (
+                    isinstance(sort_order, bool)
+                    or not isinstance(sort_order, int)
+                    or sort_order < 0
+                ):
+                    raise ValueError(
+                        "sort_order must be a whole number >= 0"
+                    )
+            except ValueError as exc:
+                report["errors"].append(
+                    f"assessment_components[{index}]: {exc}"
+                )
+                continue
+            component_maximums[name] = float(max_score)
+            note(
+                "assessment_components", name, dict(record), index
+            )
+            if not dry_run:
+                AssessmentComponent.objects.update_or_create(
+                    name=name,
+                    defaults={
+                        "max_score": float(max_score),
+                        "weight": float(weight),
+                        "sort_order": sort_order,
+                    },
+                )
+        for index, record in enumerate(records("component_scores")):
+            try:
+                if not isinstance(record, Mapping):
+                    raise ValueError("record must be an object")
+                student_id = _backup_str(record, "student_id")
+                subject_name = _backup_str(record, "subject_name")
+                component_name = _backup_str(record, "component_name")
+                if student_id not in known["students"]:
+                    raise ValueError(f"unknown student {student_id!r}")
+                if subject_name not in known["subjects"]:
+                    raise ValueError(f"unknown subject {subject_name!r}")
+                if component_name not in component_maximums:
+                    raise ValueError(
+                        f"unknown component {component_name!r}"
+                    )
+                score_value = record.get("score")
+                if not _is_number(score_value) or not (
+                    0 <= score_value
+                    <= component_maximums[component_name]
+                ):
+                    raise ValueError(
+                        "score must be between 0 and the component "
+                        "maximum"
+                    )
+                term = normalise_term(_backup_str(record, "term") or None)
+                session = _backup_str(record, "session")
+            except ValueError as exc:
+                report["errors"].append(
+                    f"component_scores[{index}]: {exc}"
+                )
+                continue
+            note(
+                "component_scores",
+                (student_id, subject_name, component_name, term, session),
+                dict(record), index,
+            )
+            if not dry_run:
+                ComponentScore.objects.update_or_create(
+                    student=Student.objects.get(student_id=student_id),
+                    subject=Subject.objects.get(name=subject_name),
+                    component=AssessmentComponent.objects.get(
+                        name=component_name
+                    ),
+                    term=term, session=session,
+                    defaults={"score": float(score_value)},
+                )
         # -- school settings -------------------------------------------
         settings_record = payload.get("school_settings")
         if settings_record is not None:
@@ -4973,11 +5855,14 @@ def cached_broadsheet(term=None, session="", school_class_id=None,
     if teacher_scope_applies(user):
         # Never serve/store a scoped cohort in the shared cache: the
         # cache key does not know whose assignments produced it.
-        return annotate_broadsheet_moderation(
-            get_broadsheet(ranked_results(
-                term, school_class_id=school_class_id, session=session,
-                user=user,
-            )),
+        return annotate_broadsheet_components(
+            annotate_broadsheet_moderation(
+                get_broadsheet(ranked_results(
+                    term, school_class_id=school_class_id,
+                    session=session, user=user,
+                )),
+                term, session,
+            ),
             term, session,
         )
     return _cached_period(
@@ -4986,9 +5871,12 @@ def cached_broadsheet(term=None, session="", school_class_id=None,
         # carries the moderated markers; approving/reversing a
         # moderation bumps the cache version, so markers cannot go
         # stale in the cache.
-        lambda t, s, class_id: annotate_broadsheet_moderation(
-            get_broadsheet(
-                ranked_results(t, school_class_id=class_id, session=s)
+        lambda t, s, class_id: annotate_broadsheet_components(
+            annotate_broadsheet_moderation(
+                get_broadsheet(
+                    ranked_results(t, school_class_id=class_id, session=s)
+                ),
+                t, s,
             ),
             t, s,
         ),

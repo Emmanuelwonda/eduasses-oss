@@ -256,3 +256,21 @@ msgstr ""
 
 msgid "Comment quality"
 msgstr ""
+
+msgid "Class lists"
+msgstr ""
+
+msgid "GPA summary"
+msgstr ""
+
+msgid "Interventions"
+msgstr ""
+
+msgid "Intervention / remedial list"
+msgstr ""
+
+msgid "Class GPA summary"
+msgstr ""
+
+msgid "Printable class lists"
+msgstr ""

@@ -75,11 +75,36 @@ class Subject(models.Model):
 
     name = models.CharField(max_length=100, unique=True)
     code = models.CharField(max_length=20, null=True, blank=True, unique=True)
+    # v1.5 tertiary GPA mode: credit units for this subject, or null
+    # (the default) for no GPA contribution. With no units anywhere,
+    # GPA/CGPA surfaces stay hidden and behaviour is unchanged.
+    credit_units = models.FloatField(
+        null=True, blank=True, default=None,
+        help_text=(
+            "Tertiary credit units for GPA/CGPA. Blank = this subject "
+            "does not count toward GPA."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(credit_units__isnull=True)
+                | Q(credit_units__gt=0),
+                name="eduassess_subject_credit_units_positive",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.credit_units is not None and self.credit_units <= 0:
+            raise ValidationError({
+                "credit_units": "Credit units must be positive, or "
+                                "blank for no GPA contribution.",
+            })
 
     def __str__(self):
         return self.name
@@ -758,6 +783,26 @@ class SchoolSettings(models.Model):
             "setting / core defaults."
         ),
     )
+    # v1.5 tertiary GPA mode + intervention thresholds. Empty means
+    # the labelled core examples (an example 5.0 grade-point scale;
+    # example intervention thresholds with no core subjects, so the
+    # below-pass rule is off until a school names its core subjects).
+    gpa_scale = models.JSONField(
+        default=list, blank=True,
+        help_text=(
+            '[{"label": "A", "minimum": 70, "maximum": 100, '
+            '"points": 5}, ...]. Empty = core example 5.0 scale '
+            "(an example, not any institution's scale)."
+        ),
+    )
+    intervention_rules = models.JSONField(
+        default=dict, blank=True,
+        help_text=(
+            '{"core_subjects": [...], "core_pass_mark": 40, '
+            '"decline_points": 10, "attendance_min_percent": 75}. '
+            "Empty = core example thresholds (no core subjects)."
+        ),
+    )
     # v0.8 branding + report layout. Blank text fields fall back to
     # the EDUASSESS_BRANDING / EDUASSESS_REPORT_LAYOUT Django settings
     # dicts, then core defaults (see services.effective_branding /
@@ -817,6 +862,8 @@ class SchoolSettings(models.Model):
             "grade_bands": self.grade_bands,
             "domain_traits": self.domain_traits,
             "promotion_rules": self.promotion_rules,
+            "gpa_scale": self.gpa_scale,
+            "intervention_rules": self.intervention_rules,
             "school_name": self.school_name,
             "motto": self.motto,
             "address": self.address,
@@ -1500,3 +1547,136 @@ class Announcement(models.Model):
 
     def __str__(self):
         return f"Announcement {self.title!r} ({self.audience_label})"
+
+
+# ---------------------------------------------------------------------------
+# v1.5: CA components, tertiary GPA mode, intervention list, class lists
+# ---------------------------------------------------------------------------
+
+class AssessmentComponent(models.Model):
+    """One configured CA component (v1.5), e.g. "Quiz 1".
+
+    School-wide configuration managed on the school-settings page
+    (and the admin): a name, the component's own maximum mark, and
+    its weight within CA (relative -- only ratios matter). When a
+    student has any recorded :class:`ComponentScore` for a
+    subject/term/session, the CA total derived from the components
+    (core ``eduassess.components.derive_ca_total``) wins over the
+    manually entered CA mark and is labelled as derived; with no
+    component scores, manual CA applies exactly as before. Missing
+    components are excluded and the remaining weights renormalised
+    -- never treated as zero (a recorded zero counts in full).
+    """
+
+    name = models.CharField(max_length=100, unique=True)
+    max_score = models.FloatField(
+        help_text="Highest mark this component accepts.",
+    )
+    weight = models.FloatField(
+        help_text="Weight within CA (relative; ratios matter).",
+    )
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(max_score__gt=0) & Q(weight__gt=0),
+                name="eduassess_component_positive",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.name is not None and not self.name.strip():
+            errors["name"] = "Component name must not be empty."
+        if self.max_score is not None and self.max_score <= 0:
+            errors["max_score"] = "Component maximum must be positive."
+        if self.weight is not None and self.weight <= 0:
+            errors["weight"] = "Component weight must be positive."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return (
+            f"{self.name} (max {self.max_score:g}, "
+            f"weight {self.weight:g})"
+        )
+
+
+class ComponentScore(models.Model):
+    """One student's recorded mark for one CA component (v1.5).
+
+    Keyed by student/subject/term/session like :class:`Score`, plus
+    the component. The derived CA total itself is never stored; it
+    is recomputed by the core from these rows and the component
+    configuration, so editing a component's weight/maximum
+    re-derives every affected CA total consistently.
+    """
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE,
+        related_name="component_scores",
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE,
+        related_name="component_scores",
+    )
+    component = models.ForeignKey(
+        AssessmentComponent, on_delete=models.CASCADE,
+        related_name="scores",
+    )
+    term = models.CharField(max_length=50, default=DEFAULT_TERM)
+    session = models.CharField(
+        max_length=20, blank=True, default=DEFAULT_SESSION
+    )
+    score = models.FloatField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = [
+            "student__full_name", "subject__name", "session", "term",
+            "component__sort_order", "component__name",
+        ]
+        unique_together = [
+            ("student", "subject", "component", "term", "session")
+        ]
+        indexes = [
+            models.Index(
+                fields=["student", "term", "session"],
+                name="edu_comp_score_student_idx",
+            ),
+            models.Index(
+                fields=["session", "term", "subject"],
+                name="edu_comp_score_period_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(score__gte=0),
+                name="eduassess_component_score_nonnegative",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.score is not None and self.component_id:
+            maximum = self.component.max_score
+            if not 0 <= self.score <= maximum:
+                raise ValidationError({
+                    "score": (
+                        f"Score must be between 0 and {maximum:g} "
+                        f"for {self.component.name}."
+                    ),
+                })
+
+    def __str__(self):
+        period = f"{self.session} {self.term}".strip()
+        return (
+            f"{self.student} - {self.subject} ({period}): "
+            f"{self.component.name} {self.score:g}"
+        )

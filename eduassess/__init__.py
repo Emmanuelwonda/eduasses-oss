@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -52,6 +52,27 @@ from .awards import (
 from .certificates import render_certificate_html, render_certificate_pdf
 # Added in 1.4.0 (additive; see docs/api-stability.md).
 from .comment_analytics import edit_similarity, summarise_comment_quality
+# Added in 1.5.0 (additive; see docs/api-stability.md).
+from .class_lists import (
+    CLASS_LIST_KINDS, CLASS_LIST_ORDERS, ClassListStudent,
+    order_class_list, render_class_list_html, render_class_list_pdf,
+)
+from .components import (
+    AssessmentComponent, DerivedCA, components_from_dicts,
+    derive_ca_total, validate_components,
+)
+from .gpa import (
+    EXAMPLE_GRADE_POINT_SCALE, CoursePoints, CourseResult, GpaResult,
+    GradePointBand, class_gpa_summary, cumulative_gpa,
+    grade_point_scale_from_dicts, grade_points_for, semester_gpa,
+    validate_grade_point_scale,
+)
+from .intervention import (
+    EXAMPLE_INTERVENTION_RULES, INTERVENTION_REASON_CODES,
+    InterventionFlag, InterventionReason, InterventionRules,
+    InterventionStudent, TermAverage, flag_interventions,
+    intervention_rules_from_dict,
+)
 from .simulator import (
     AssessmentWeights, SimulationResult, simulate_grade_boundaries,
     simulate_weights,
@@ -91,4 +112,18 @@ __all__ = [
     "render_certificate_html", "render_certificate_pdf",
     # Added in 1.4.0 (additive; see docs/api-stability.md).
     "edit_similarity", "summarise_comment_quality",
+    # Added in 1.5.0 (additive; see docs/api-stability.md).
+    "AssessmentComponent", "DerivedCA", "components_from_dicts",
+    "derive_ca_total", "validate_components",
+    "EXAMPLE_GRADE_POINT_SCALE", "GradePointBand", "CourseResult",
+    "CoursePoints", "GpaResult", "grade_points_for", "semester_gpa",
+    "cumulative_gpa", "class_gpa_summary",
+    "grade_point_scale_from_dicts", "validate_grade_point_scale",
+    "EXAMPLE_INTERVENTION_RULES", "INTERVENTION_REASON_CODES",
+    "InterventionRules", "InterventionStudent", "InterventionFlag",
+    "InterventionReason", "TermAverage", "flag_interventions",
+    "intervention_rules_from_dict",
+    "CLASS_LIST_KINDS", "CLASS_LIST_ORDERS", "ClassListStudent",
+    "order_class_list", "render_class_list_html",
+    "render_class_list_pdf",
 ]

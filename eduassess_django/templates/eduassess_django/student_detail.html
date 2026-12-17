@@ -27,7 +27,7 @@
   {% for subject in result.subjects %}
     <tr>
       <td>{{ subject.subject }}</td>
-      <td>{{ subject.total }}{% if subject.subject in moderated_subjects %}*{% endif %}</td>
+      <td>{{ subject.total }}{% if subject.subject in moderated_subjects %}*{% endif %}{% if subject.subject in ca_derived_subjects %}&dagger;{% endif %}</td>
       <td>{{ subject.grade }}</td>
     </tr>
   {% empty %}
@@ -35,6 +35,7 @@
   {% endfor %}
 </table>
 {% if moderated_subjects %}<p>* Moderated score: an approved score moderation changed the recorded marks; the original marks and reason are kept on the <a href="{% url 'eduassess:moderation' %}?term={{ term|urlencode }}{% if session %}&amp;session={{ session|urlencode }}{% endif %}">moderation record</a>.</p>{% endif %}
+{% if ca_derived_subjects %}<p>&dagger; CA derived from recorded component scores (missing components excluded and renormalised, never zero); the derived CA wins over the manual CA mark below.</p>{% endif %}
 {% if scores %}
   <p>Raw marks:
     {% for score in scores %}

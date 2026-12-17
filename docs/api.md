@@ -80,7 +80,28 @@ terms/sessions: `{"transcript": {"student_id", "name", "entries":
 [{"session", "term", "class_name", "subjects", "average",
 "position"}], "cumulative_average"}}`. The cumulative average is
 weighted by subjects taken per term; terms with no recorded scores
-have `"average": null` and contribute nothing.
+have `"average": null` and contribute nothing. Since 1.5.0, when
+subjects carry credit units, entries also carry
+`"gpa"`/`"credit_units"`/`"quality_points"` and the transcript
+`"cgpa"`/`"total_credit_units"` (absent otherwise).
+
+### `GET api/interventions/?term=&session=&class_id=` (1.5.0)
+
+Staff/API-key only — never guardian-visible. The
+intervention/remedial list: `{"interventions": {"term", "session",
+"rules", "students_assessed", "flagged", "flags": [{"student_id",
+"name", "class_name", "reasons": [{"code", "message", "detail"}],
+"denominators"}]}}`. Reason codes: `core_below_pass`,
+`declining_trend`, `attendance_risk`. See
+[components-gpa-interventions-class-lists.md](components-gpa-interventions-class-lists.md).
+
+### `GET api/gpa-summary/?term=&session=&class_id=` (1.5.0)
+
+Semester GPA per student plus the class summary, with credit-unit
+denominators and excluded (unit-less) subjects named:
+`{"gpa_summary": {"has_credit_units", "scale_is_example", "rows",
+"summary"}}`. With no credit units configured,
+`has_credit_units` is false and GPAs are `null`, never 0.
 
 ### `GET api/promotions/?term=&session=&class_id=`
 

@@ -9,6 +9,12 @@ zero-dependency PDF writer) and CSV.
 Only recorded scores appear. A term with no subjects is shown as
 having no recorded scores and contributes nothing to the cumulative
 average -- it is never treated as zeros.
+
+Added in 1.5.0: when subject credit units are supplied to
+:func:`build_transcript`, each entry also carries its semester GPA
+and the transcript a CGPA (see :mod:`eduassess.gpa`). With no units
+the GPA fields are ``None`` and every renderer/dict/CSV shape is
+exactly as before.
 """
 from __future__ import annotations
 
@@ -34,9 +40,14 @@ class TranscriptEntry:
     subjects: tuple  # tuple[SubjectResult, ...]
     average: float | None  # None when no subjects were recorded
     position: int | None = None
+    # Added in 1.5.0 (tertiary GPA mode): semester GPA and its
+    # denominator, present only when credit units were supplied.
+    gpa: float | None = None
+    credit_units: float | None = None
+    quality_points: float | None = None
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "session": self.session,
             "term": self.term,
             "class_name": self.class_name,
@@ -47,6 +58,11 @@ class TranscriptEntry:
             "average": self.average,
             "position": self.position,
         }
+        if self.gpa is not None:
+            data["gpa"] = self.gpa
+            data["credit_units"] = self.credit_units
+            data["quality_points"] = round(self.quality_points, 4)
+        return data
 
 
 @dataclass(frozen=True)
@@ -55,17 +71,29 @@ class Transcript:
     name: str
     entries: tuple[TranscriptEntry, ...]
     cumulative_average: float | None  # None when nothing recorded at all
+    # Added in 1.5.0: CGPA across every entry, present only when
+    # credit units were supplied (see eduassess.gpa).
+    cgpa: float | None = None
+    total_credit_units: float | None = None
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "student_id": self.student_id,
             "name": self.name,
             "entries": [e.to_dict() for e in self.entries],
             "cumulative_average": self.cumulative_average,
         }
+        if self.cgpa is not None:
+            data["cgpa"] = self.cgpa
+            data["total_credit_units"] = self.total_credit_units
+        return data
 
 
-def build_transcript(results: Sequence[StudentResult]) -> Transcript:
+def build_transcript(
+    results: Sequence[StudentResult],
+    credit_units=None,
+    grade_point_scale=None,
+) -> Transcript:
     """Build a transcript from one student's term results.
 
     All results must belong to the same student. Entries are ordered
@@ -73,6 +101,13 @@ def build_transcript(results: Sequence[StudentResult]) -> Transcript:
     example session "2026/2027", term "Term 1") get chronological
     order. The cumulative average weights each term by its subject
     count, so a term with more subjects counts proportionally more.
+
+    Added in 1.5.0: ``credit_units`` optionally maps subject name ->
+    credit units (``None``/missing = the subject carries no units and
+    stays out of GPA denominators). When at least one recorded
+    subject has units, entries carry a semester GPA and the
+    transcript a CGPA under ``grade_point_scale`` (default: the
+    labelled example 5.0 scale in :mod:`eduassess.gpa`).
     """
     results = list(results)
     if not results:
@@ -92,25 +127,68 @@ def build_transcript(results: Sequence[StudentResult]) -> Transcript:
         seen_periods.add(period)
 
     ordered = sorted(results, key=lambda r: (r.session, r.term))
-    entries = tuple(
-        TranscriptEntry(
+    # 1.5.0 GPA section: computed only when credit units are given.
+    gpa_by_period = {}
+    cgpa = None
+    total_units = None
+    if credit_units:
+        from .gpa import (
+            EXAMPLE_GRADE_POINT_SCALE, CourseResult, cumulative_gpa,
+            semester_gpa,
+        )
+
+        scale = grade_point_scale or EXAMPLE_GRADE_POINT_SCALE
+
+        def courses_for(result):
+            return [
+                CourseResult(
+                    subject=s.subject,
+                    total=s.total,
+                    credit_units=credit_units.get(s.subject),
+                )
+                for s in result.subjects
+            ]
+
+        for r in ordered:
+            gpa_by_period[(r.session, r.term)] = semester_gpa(
+                courses_for(r), scale
+            )
+        cumulative_result = cumulative_gpa(
+            [courses_for(r) for r in ordered], scale
+        )
+        if cumulative_result.gpa is not None:
+            cgpa = cumulative_result.gpa
+            total_units = cumulative_result.total_credit_units
+    entries = []
+    for r in ordered:
+        semester = gpa_by_period.get((r.session, r.term))
+        entries.append(TranscriptEntry(
             session=r.session,
             term=r.term,
             class_name=r.class_name,
             subjects=r.subjects,
             average=r.average if r.subjects else None,
             position=r.position,
-        )
-        for r in ordered
-    )
+            gpa=semester.gpa if semester else None,
+            credit_units=(
+                semester.total_credit_units
+                if semester and semester.gpa is not None else None
+            ),
+            quality_points=(
+                semester.quality_points
+                if semester and semester.gpa is not None else None
+            ),
+        ))
     total_marks = sum(s.total for r in ordered for s in r.subjects)
     subject_count = sum(len(r.subjects) for r in ordered)
     cumulative = round(total_marks / subject_count, 2) if subject_count else None
     return Transcript(
         student_id=ordered[0].student_id,
         name=ordered[-1].name,
-        entries=entries,
+        entries=tuple(entries),
         cumulative_average=cumulative,
+        cgpa=cgpa,
+        total_credit_units=total_units,
     )
 
 
@@ -118,12 +196,28 @@ def export_transcript_csv(transcript: Transcript) -> str:
     """One row per term-subject, plus term/cumulative average columns."""
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow([
+    # 1.5.0: GPA columns appear only when the transcript has a CGPA,
+    # keeping the historical CSV shape otherwise.
+    with_gpa = transcript.cgpa is not None
+    header = [
         "student_id", "name", "session", "term", "class_name",
         "subject", "total", "grade", "term_average", "position",
         "cumulative_average",
-    ])
+    ]
+    if with_gpa:
+        header += ["term_gpa", "term_credit_units", "cgpa",
+                   "total_credit_units"]
+    writer.writerow(header)
     for entry in transcript.entries:
+        gpa_cells = []
+        if with_gpa:
+            gpa_cells = [
+                entry.gpa if entry.gpa is not None else "",
+                entry.credit_units
+                if entry.credit_units is not None else "",
+                transcript.cgpa,
+                transcript.total_credit_units,
+            ]
         if not entry.subjects:
             writer.writerow([
                 escape_csv_cell(transcript.student_id),
@@ -134,7 +228,7 @@ def export_transcript_csv(transcript: Transcript) -> str:
                 "", entry.position if entry.position is not None else "",
                 transcript.cumulative_average
                 if transcript.cumulative_average is not None else "",
-            ])
+            ] + gpa_cells)
             continue
         for s in entry.subjects:
             writer.writerow([
@@ -148,7 +242,7 @@ def export_transcript_csv(transcript: Transcript) -> str:
                 entry.average,
                 entry.position if entry.position is not None else "",
                 transcript.cumulative_average,
-            ])
+            ] + gpa_cells)
     return out.getvalue()
 
 
@@ -181,6 +275,11 @@ def render_transcript_html(transcript: Transcript,
                 + (f" &middot; Position: {entry.position}"
                    if entry.position and effective_layout.show_position else "")
                 + "</p>"
+                + (
+                    f"<p>Semester GPA: {entry.gpa} "
+                    f"({entry.credit_units:g} credit unit(s))</p>"
+                    if getattr(entry, "gpa", None) is not None else ""
+                )
             )
         else:
             body = "<p>No scores recorded for this term.</p>"
@@ -194,6 +293,11 @@ def render_transcript_html(transcript: Transcript,
         if transcript.cumulative_average is not None
         else "<p>No scores recorded yet; no cumulative average.</p>"
     )
+    if getattr(transcript, "cgpa", None) is not None:
+        cumulative += (
+            f"<p><strong>CGPA: {transcript.cgpa}</strong> "
+            f"({transcript.total_credit_units:g} credit unit(s))</p>"
+        )
     footer_html = (
         f"\n<footer><p>{html.escape(effective_layout.footer_text)}</p></footer>"
         if effective_layout.footer_text else ""
@@ -250,6 +354,12 @@ def render_transcript_pdf(transcript: Transcript,
             if entry.position and effective_layout.show_position:
                 summary += f"    Position: {entry.position}"
             lines.append((summary, 11, True))
+            if getattr(entry, "gpa", None) is not None:
+                lines.append((
+                    f"Semester GPA: {entry.gpa} "
+                    f"({entry.credit_units:g} credit unit(s))",
+                    11, True,
+                ))
         else:
             lines.append(("No scores recorded for this term.", 11, False))
         lines.append(("", 11, False))
@@ -259,6 +369,12 @@ def render_transcript_pdf(transcript: Transcript,
         )
     else:
         lines.append(("No scores recorded yet; no cumulative average.", 11, False))
+    if getattr(transcript, "cgpa", None) is not None:
+        lines.append((
+            f"CGPA: {transcript.cgpa} "
+            f"({transcript.total_credit_units:g} credit unit(s))",
+            12, True,
+        ))
     if effective_layout.footer_text:
         lines.append(("", 11, False))
         lines.append((effective_layout.footer_text, 9, False))

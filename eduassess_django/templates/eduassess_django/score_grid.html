@@ -9,6 +9,13 @@
   other rows have errors; every error is listed by student and field.
   Maximums: CA {{ ca_max|floatformat:"-2" }}, exam {{ exam_max|floatformat:"-2" }}
   (from <a href="{% url 'eduassess:school_settings' %}">school settings</a>).
+  {% if components %}
+  CA components are configured: recorded component scores derive the
+  CA total (missing components excluded and renormalised, never zero),
+  and the derived CA wins over the manual CA cell -- it is shown in
+  the Derived CA column. Component marks save even before an exam
+  mark exists.
+  {% endif %}
 </p>
 
 <form method="get">
@@ -55,13 +62,28 @@
   <table>
     <tr>
       <th>Student</th><th>ID</th>
-      <th>CA (max {{ ca_max|floatformat:"-2" }})</th>
+      {% for component in components %}
+      <th>{{ component.name }} (max {{ component.max_score|floatformat:"-2" }})</th>
+      {% endfor %}
+      {% if components %}<th>Derived CA (max {{ ca_max|floatformat:"-2" }})</th>{% endif %}
+      <th>CA (max {{ ca_max|floatformat:"-2" }}){% if components %} manual{% endif %}</th>
       <th>Exam (max {{ exam_max|floatformat:"-2" }})</th>
     </tr>
     {% for row in rows %}
     <tr>
       <td>{{ row.name }}{% if not row.is_active %} (inactive){% endif %}</td>
       <td>{{ row.student_id }}</td>
+      {% for cell in row.component_cells %}
+      <td>
+        <label class="visually-hidden" for="comp-{{ cell.component_id }}-{{ row.student_pk }}">{{ cell.name }} score for {{ row.name }}</label>
+        <input id="comp-{{ cell.component_id }}-{{ row.student_pk }}" type="text" inputmode="decimal"
+               name="comp_{{ cell.component_id }}_{{ row.student_pk }}" value="{{ cell.value }}"
+               autocomplete="off" size="6">
+      </td>
+      {% endfor %}
+      {% if components %}
+      <td>{% if row.derived_ca is not None %}{{ row.derived_ca }} (derived){% else %}-{% endif %}</td>
+      {% endif %}
       <td>
         <label class="visually-hidden" for="ca-{{ row.student_pk }}">CA score for {{ row.name }}</label>
         <input id="ca-{{ row.student_pk }}" type="text" inputmode="decimal"
@@ -76,7 +98,7 @@
       </td>
     </tr>
     {% empty %}
-    <tr><td colspan="4">No students in this class yet.</td></tr>
+    <tr><td colspan="9">No students in this class yet.</td></tr>
     {% endfor %}
   </table>
   {% if rows %}<button type="submit">Save scores</button>{% endif %}

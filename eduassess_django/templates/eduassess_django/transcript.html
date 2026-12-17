@@ -25,6 +25,7 @@
 </table>
 <p>{% trans "Term average" %}: {{ entry.average }}
    {% if entry.position and layout.show_position != False %}&middot; {% trans "Position" %}: {{ entry.position }}{% endif %}</p>
+{% if entry.gpa is not None %}<p>Semester GPA: {{ entry.gpa }} ({{ entry.credit_units }} credit unit(s))</p>{% endif %}
 {% else %}
 <p>No scores recorded for this term.</p>
 {% endif %}
@@ -34,6 +35,9 @@
 <p><strong>{% trans "Cumulative average" %}: {{ transcript.cumulative_average }}</strong></p>
 {% else %}
 <p>{% trans "No scores recorded yet; no cumulative average." %}</p>
+{% endif %}
+{% if transcript.cgpa is not None %}
+<p><strong>CGPA: {{ transcript.cgpa }}</strong> ({{ transcript.total_credit_units }} credit unit(s))</p>
 {% endif %}
 {% if layout and layout.footer_text %}
 <footer><p>{{ layout.footer_text }}</p></footer>

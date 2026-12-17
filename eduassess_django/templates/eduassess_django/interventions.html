@@ -1,0 +1,68 @@
+{% extends "eduassess_django/base.html" %}
+{% load i18n %}
+{% block title %}{% trans "Interventions" %} - {{ term }} - EduAssess{% endblock %}
+{% block content %}
+<h1>{% trans "Intervention / remedial list" %} &middot; {% if session %}{{ session }} &middot; {% endif %}{{ term }}</h1>
+<p>
+  Staff only -- this list is never shown to guardians. Students are
+  flagged when a recorded core-subject total is below the core pass
+  mark, when the term average has fallen by at least the configured
+  points since the previous recorded term, or when attendance
+  (present + late over recorded days; an explicit attendance summary
+  wins over the daily register) is below the configured percentage.
+  A rule with no data does not flag anyone. Thresholds are set in
+  <a href="{% url 'eduassess:school_settings' %}">school settings</a>{% if data.rules_are_examples %}
+  -- currently the labelled <strong>example</strong> thresholds
+  (core pass mark {{ data.rules.core_pass_mark }}, decline
+  {{ data.rules.decline_points }} points, attendance below
+  {{ data.rules.attendance_min_percent }}%; no core subjects named,
+  so the below-pass rule is off until your school names them){% endif %}.
+</p>
+
+<form method="get">
+  <label>Session <input type="text" name="session" value="{{ session }}" placeholder="2026/2027"></label>
+  <label>Term <input type="text" name="term" value="{{ term }}"></label>
+  <label>Class
+    <select name="class_id">
+      <option value="">All classes</option>
+      {% for school_class in classes %}
+        <option value="{{ school_class.pk }}"{% if selected_class_id and school_class.pk == selected_class_id %} selected{% endif %}>{{ school_class }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">Show</button>
+</form>
+<p>
+  <a href="{% url 'eduassess:interventions_csv' %}?{{ csv_query }}">Download intervention list (CSV)</a>
+</p>
+<p>
+  {{ data.flagged }} of {{ data.students_assessed }} student(s) assessed
+  flagged for follow-up.
+</p>
+
+<table>
+  <caption>Flagged students with reasons and denominators</caption>
+  <tr>
+    <th scope="col">Student</th>
+    <th scope="col">Class</th>
+    <th scope="col">Reasons</th>
+    <th scope="col">Assessed (core subjects / terms / attendance days)</th>
+  </tr>
+  {% for flag in data.flags %}
+    <tr>
+      <th scope="row">{{ flag.name }} ({{ flag.student_id }})</th>
+      <td>{{ flag.class_name }}</td>
+      <td>
+        <ul>
+          {% for reason in flag.reasons %}
+            <li>{{ reason.message }}</li>
+          {% endfor %}
+        </ul>
+      </td>
+      <td>{{ flag.denominators.core_subjects_recorded }} / {{ flag.denominators.terms_with_averages }} / {{ flag.denominators.attendance_days_recorded }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No students flagged for this period.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

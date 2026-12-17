@@ -38,7 +38,7 @@
       <td>{{ entry.row.student_id }}</td>
       <td>{{ entry.row.class_name }}</td>
       {% for cell in entry.cells %}
-        <td>{% if cell.score is not None %}{{ cell.score }}{% if cell.moderated %}*{% endif %}{% if cell.grade %} ({{ cell.grade }}){% endif %}{% else %}-{% endif %}</td>
+        <td>{% if cell.score is not None %}{{ cell.score }}{% if cell.moderated %}*{% endif %}{% if cell.ca_derived %}&dagger;{% endif %}{% if cell.grade %} ({{ cell.grade }}){% endif %}{% else %}-{% endif %}</td>
       {% endfor %}
       <td>{{ entry.row.total }}</td>
       <td>{{ entry.row.average }}</td>
@@ -48,6 +48,7 @@
   {% endfor %}
 </table>
 
+<p>&dagger; CA derived from recorded component scores (derived CA wins over manual CA).</p>
 <p>* Moderated score: an approved score moderation changed the recorded marks; the original marks and reason are kept on the <a href="{% url 'eduassess:moderation' %}">moderation record</a>.</p>
 
 <h2>Bulk report cards (ZIP)</h2>
