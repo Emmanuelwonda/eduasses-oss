@@ -18,6 +18,10 @@ import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .branding import (
+    DEFAULT_LAYOUT, ReportLayout, SchoolBranding, branding_style_html,
+    coerce_branding, coerce_layout, school_header_html,
+)
 from .gradebook import StudentResult
 
 
@@ -144,7 +148,15 @@ def _period_label(entry: TranscriptEntry) -> str:
 
 
 def render_transcript_html(transcript: Transcript,
-                           school_name: str = "School") -> str:
+                           school_name: str = "School",
+                           branding: SchoolBranding | dict | None = None,
+                           layout: ReportLayout | dict | None = None) -> str:
+    """HTML transcript; ``branding`` adds the school header (name
+    takes precedence over ``school_name``) and ``layout`` gates the
+    position lines and adds an escaped footer. Defaults preserve the
+    historical unbranded output."""
+    branding = coerce_branding(branding)
+    effective_layout = coerce_layout(layout) or DEFAULT_LAYOUT
     sections = []
     for entry in transcript.entries:
         if entry.subjects:
@@ -157,7 +169,8 @@ def render_transcript_html(transcript: Transcript,
                 "<table><tr><th>Subject</th><th>Total</th><th>Grade</th></tr>"
                 f"{rows}</table>"
                 f"<p>Term average: {entry.average}"
-                + (f" &middot; Position: {entry.position}" if entry.position else "")
+                + (f" &middot; Position: {entry.position}"
+                   if entry.position and effective_layout.show_position else "")
                 + "</p>"
             )
         else:
@@ -172,25 +185,46 @@ def render_transcript_html(transcript: Transcript,
         if transcript.cumulative_average is not None
         else "<p>No scores recorded yet; no cumulative average.</p>"
     )
+    footer_html = (
+        f"\n<footer><p>{html.escape(effective_layout.footer_text)}</p></footer>"
+        if effective_layout.footer_text else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Transcript - {html.escape(transcript.name)}</title>
 <style>body{{font-family:sans-serif;margin:2rem}}table{{border-collapse:collapse}}
-td,th{{border:1px solid #999;padding:.4rem .8rem}}</style></head>
-<body><h1>{html.escape(school_name)}</h1>
+td,th{{border:1px solid #999;padding:.4rem .8rem}}{branding_style_html(branding)}</style></head>
+<body>{school_header_html(branding, school_name)}
 <p><strong>{html.escape(transcript.name)}</strong> ({html.escape(transcript.student_id)})</p>
 {''.join(sections)}
-{cumulative}
+{cumulative}{footer_html}
 </body></html>"""
 
 
 def render_transcript_pdf(transcript: Transcript,
-                          school_name: str = "School") -> bytes:
-    """PDF transcript via the zero-dependency PDF writer."""
+                          school_name: str = "School",
+                          branding: SchoolBranding | dict | None = None,
+                          layout: ReportLayout | dict | None = None) -> bytes:
+    """PDF transcript via the zero-dependency PDF writer.
+
+    ``branding`` prints the school name/motto/address header lines
+    (the logo URL is ignored -- no image is fetched); ``layout``
+    gates the position lines and adds footer text.
+    """
     from .pdf_report import render_text_pdf
 
-    lines: list[tuple[str, int, bool]] = [
-        (school_name, 18, True),
+    branding = coerce_branding(branding)
+    effective_layout = coerce_layout(layout) or DEFAULT_LAYOUT
+    header_name = (
+        (branding.name if branding is not None else "") or school_name
+    )
+    lines: list[tuple[str, int, bool]] = [(header_name, 18, True)]
+    if branding is not None:
+        if branding.motto:
+            lines.append((branding.motto, 11, False))
+        if branding.address:
+            lines.append((branding.address, 10, False))
+    lines += [
         ("Cumulative Transcript", 13, True),
         (f"{transcript.name} ({transcript.student_id})", 12, True),
         ("", 11, False),
@@ -204,7 +238,7 @@ def render_transcript_pdf(transcript: Transcript,
             for s in entry.subjects:
                 lines.append((f"{s.subject}: {s.total} ({s.grade})", 11, False))
             summary = f"Term average: {entry.average}"
-            if entry.position:
+            if entry.position and effective_layout.show_position:
                 summary += f"    Position: {entry.position}"
             lines.append((summary, 11, True))
         else:
@@ -216,4 +250,7 @@ def render_transcript_pdf(transcript: Transcript,
         )
     else:
         lines.append(("No scores recorded yet; no cumulative average.", 11, False))
+    if effective_layout.footer_text:
+        lines.append(("", 11, False))
+        lines.append((effective_layout.footer_text, 9, False))
     return render_text_pdf(lines)

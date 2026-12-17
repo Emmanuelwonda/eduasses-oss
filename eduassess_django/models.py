@@ -58,6 +58,13 @@ class Student(models.Model):
 
     class Meta:
         ordering = ["full_name", "student_id"]
+        indexes = [
+            # Ranked results filter active students, optionally by class.
+            models.Index(
+                fields=["school_class", "is_active"],
+                name="edu_student_class_active_idx",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.full_name} ({self.student_id})"
@@ -104,6 +111,21 @@ class Score(models.Model):
     class Meta:
         ordering = ["student__full_name", "subject__name", "session", "term"]
         unique_together = [("student", "subject", "term", "session")]
+        indexes = [
+            # One student's scores for a period (report cards); the
+            # unique index above leads with subject before term, so it
+            # does not serve student+term+session lookups well.
+            models.Index(
+                fields=["student", "term", "session"],
+                name="edu_score_student_period_idx",
+            ),
+            # Whole-cohort period scans (broadsheet/analytics) and the
+            # score grid's subject+period slice.
+            models.Index(
+                fields=["session", "term", "subject"],
+                name="edu_score_period_subject_idx",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=Q(ca_max__gt=0) & Q(exam_max__gt=0),
@@ -220,6 +242,18 @@ class CommentApproval(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        indexes = [
+            # Dashboard pending/approved counts per period.
+            models.Index(
+                fields=["status", "term", "session"],
+                name="edu_comment_status_period_idx",
+            ),
+            # Latest approved comment for one student/period.
+            models.Index(
+                fields=["student", "term", "session", "status"],
+                name="edu_comment_student_period_idx",
+            ),
+        ]
 
     @property
     def usage(self):
@@ -274,6 +308,18 @@ class AuditLog(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        indexes = [
+            # Audit viewer filters by action, newest first.
+            models.Index(
+                fields=["action", "-created_at"],
+                name="edu_audit_action_created_idx",
+            ),
+            # Unfiltered newest-first listing (dashboard, viewer).
+            models.Index(
+                fields=["-created_at", "-id"],
+                name="edu_audit_created_idx",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.created_at:%Y-%m-%d %H:%M} {self.action} by {self.actor_label or self.actor or 'system'}"
@@ -527,6 +573,19 @@ class GuardianAccessLink(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        # token_hash is unique, so token resolution is already indexed.
+        indexes = [
+            # Staff list of one student's links, newest first.
+            models.Index(
+                fields=["student", "-created_at"],
+                name="edu_guardian_student_idx",
+            ),
+            # Expiry/revocation sweeps over active links.
+            models.Index(
+                fields=["expires_at", "revoked_at"],
+                name="edu_guardian_expiry_idx",
+            ),
+        ]
 
     @property
     def is_active(self, now=None):
@@ -633,6 +692,13 @@ class NotificationOutbox(models.Model):
 
     class Meta:
         ordering = ["created_at", "id"]
+        indexes = [
+            # Sender drains open rows oldest-first by status.
+            models.Index(
+                fields=["status", "created_at"],
+                name="edu_outbox_status_created_idx",
+            ),
+        ]
         verbose_name = "notification outbox entry"
         verbose_name_plural = "notification outbox"
 
@@ -660,6 +726,9 @@ class SchoolSettings(models.Model):
     non-overlapping within 0..100, trait names non-empty, promotion
     numbers in range) is ``services.school_settings_errors`` so the
     model, the settings page and backup restore share one rule set.
+    v0.8 adds branding (name/motto/address/colour/logo) and report
+    layout fields on the same row, resolved by
+    ``services.effective_branding`` / ``effective_layout``.
     """
 
     ca_weight = models.FloatField(default=40.0)
@@ -689,6 +758,41 @@ class SchoolSettings(models.Model):
             "setting / core defaults."
         ),
     )
+    # v0.8 branding + report layout. Blank text fields fall back to
+    # the EDUASSESS_BRANDING / EDUASSESS_REPORT_LAYOUT Django settings
+    # dicts, then core defaults (see services.effective_branding /
+    # effective_layout). Validation of the colour, logo URL and layout
+    # values is the core's (eduassess.branding), via
+    # services.branding_layout_errors in clean() below.
+    school_name = models.CharField(
+        max_length=120, blank=True, default="",
+        help_text="Printed on report cards. Blank = EDUASSESS_SCHOOL_NAME "
+                  "setting / branding dict / 'School'.",
+    )
+    motto = models.CharField(max_length=200, blank=True, default="")
+    address = models.CharField(max_length=300, blank=True, default="")
+    primary_colour = models.CharField(
+        max_length=20, default="#1a5276",
+        help_text="Hex colour for report/dashboard headers, e.g. #1a5276.",
+    )
+    logo_url = models.CharField(
+        max_length=2048, blank=True, default="",
+        help_text="http(s) URL or relative path of the school logo (optional). "
+                  "The image is referenced, never fetched or stored.",
+    )
+    report_layout = models.CharField(
+        max_length=20, default="classic",
+        choices=[("classic", "Classic"), ("compact", "Compact")],
+    )
+    show_domains = models.BooleanField(default=True)
+    show_attendance = models.BooleanField(default=True)
+    show_remarks = models.BooleanField(default=True)
+    show_promotion = models.BooleanField(default=True)
+    show_position = models.BooleanField(default=True)
+    report_footer_text = models.CharField(
+        max_length=300, blank=True, default="",
+        help_text="Optional line printed at the foot of report cards.",
+    )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True, blank=True, on_delete=models.SET_NULL,
@@ -713,6 +817,18 @@ class SchoolSettings(models.Model):
             "grade_bands": self.grade_bands,
             "domain_traits": self.domain_traits,
             "promotion_rules": self.promotion_rules,
+            "school_name": self.school_name,
+            "motto": self.motto,
+            "address": self.address,
+            "primary_colour": self.primary_colour,
+            "logo_url": self.logo_url,
+            "report_layout": self.report_layout,
+            "show_domains": self.show_domains,
+            "show_attendance": self.show_attendance,
+            "show_remarks": self.show_remarks,
+            "show_promotion": self.show_promotion,
+            "show_position": self.show_position,
+            "report_footer_text": self.report_footer_text,
         })
         if errors:
             raise ValidationError(errors)

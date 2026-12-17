@@ -129,7 +129,7 @@ def student_detail(request, pk):
     )
     comments = student.comment_approvals.filter(
         term=term, session=session
-    ).select_related("teacher")
+    ).select_related("teacher", "generated_by")
     return render(
         request,
         "eduassess_django/student_detail.html",
@@ -324,19 +324,65 @@ def reject_comment(request, approval_id):
 
 
 def _school_name():
+    branding = _branding()
+    if branding is not None and branding.name:
+        return branding.name
     return getattr(settings, "EDUASSESS_SCHOOL_NAME", "School")
+
+
+def _branding():
+    """Effective branding, or ``None`` when misconfigured.
+
+    A branding typo in server settings must not take report pages
+    (least of all the public guardian page) down with a 500: those
+    fall back to the plain school name, and the school-settings page
+    surfaces the validation error/warning for staff to fix.
+    """
+    try:
+        return services.effective_branding()
+    except ValueError:
+        return None
+
+
+def _layout():
+    """Effective report layout, or ``None`` when misconfigured."""
+    try:
+        return services.effective_layout()
+    except ValueError:
+        return None
+
+
+def _branding_context():
+    """Template context: branding + readable header text colour."""
+    branding = _branding()
+    return {
+        "branding": branding,
+        "school_name": (
+            branding.name if branding is not None and branding.name
+            else _school_name()
+        ),
+        "header_text_colour": services.branding_text_colour(
+            branding.primary_colour if branding is not None else None
+        ),
+    }
 
 
 @staff_required
 def report_card_html(request, pk):
     """Print-ready HTML report card (approved comment only, if any)."""
-    student = get_object_or_404(Student, pk=pk)
+    student = get_object_or_404(
+        Student.objects.select_related("school_class"), pk=pk
+    )
     term, session, _class_id = _filters(request)
     result, workflow = services.report_workflow(student, term, session=session)
     extras = services.report_extras(student, term, session)
-    html = render_report_card_html(
-        result, workflow, school_name=_school_name(), extras=extras
-    )
+    kwargs = {"school_name": _school_name(), "extras": extras}
+    params = inspect.signature(render_report_card_html).parameters
+    if "branding" in params:
+        kwargs["branding"] = _branding()
+    if "layout" in params:
+        kwargs["layout"] = _layout()
+    html = render_report_card_html(result, workflow, **kwargs)
     return HttpResponse(html, content_type="text/html; charset=utf-8")
 
 
@@ -387,6 +433,10 @@ def _call_pdf_renderer(renderer, result, workflow, term="", session="", extras=N
         kwargs["session"] = session
     if "extras" in params and extras is not None:
         kwargs["extras"] = extras
+    if "branding" in params:
+        kwargs["branding"] = _branding()
+    if "layout" in params:
+        kwargs["layout"] = _layout()
     if "workflow" in params or len(params) >= 2:
         return renderer(result, workflow, **kwargs)
     return renderer(result, **kwargs)
@@ -410,11 +460,11 @@ def _filter_context(request):
 def broadsheet_page(request):
     """Class broadsheet: every student's subject totals/grades/position."""
     context, (term, session, class_id) = _filter_context(request)
-    results = services.ranked_results(
-        term, school_class_id=class_id, session=session
-    )
     try:
-        sheet = services.get_broadsheet(results)
+        # Cached by versioned key; invalidated on score changes.
+        sheet = services.cached_broadsheet(
+            term, session=session, school_class_id=class_id
+        )
     except ImportError:
         return HttpResponse(
             "Broadsheet is not available in this installation "
@@ -442,11 +492,10 @@ def broadsheet_page(request):
 def analytics_page(request):
     """Per-subject analytics: mean/median/pass rate/grade distribution."""
     context, (term, session, class_id) = _filter_context(request)
-    results = services.ranked_results(
-        term, school_class_id=class_id, session=session
-    )
     try:
-        analytics = services.get_subject_analytics(results)
+        analytics = services.cached_subject_analytics(
+            term, session=session, school_class_id=class_id
+        )
     except ImportError:
         return HttpResponse(
             "Analytics is not available in this installation "
@@ -478,7 +527,7 @@ def bulk_report_zip(request):
     try:
         zip_bytes, _manifest = services.build_bulk_zip(
             term, session=session, school_class_id=class_id,
-            school_name=_school_name(),
+            branding=_branding(), layout=_layout(),
         )
     except ImportError:
         return HttpResponse(
@@ -775,9 +824,11 @@ def _paginate(items, page, per_page):
 @api_auth_required("read")
 def api_broadsheet(request):
     """GET api/broadsheet/?term=&session=&class_id= -- broadsheet JSON."""
-    term, session, class_id, results = _api_results(request)
+    term, session, class_id = _filters(request)
     try:
-        sheet = services.get_broadsheet(results)
+        sheet = services.cached_broadsheet(
+            term, session=session, school_class_id=class_id
+        )
     except ImportError:
         return JsonResponse(
             {"error": "broadsheet is not available in this installation"},
@@ -793,9 +844,11 @@ def api_broadsheet(request):
 @api_auth_required("read")
 def api_analytics(request):
     """GET api/analytics/?term=&session=&class_id= -- subject analytics JSON."""
-    term, session, class_id, results = _api_results(request)
+    term, session, class_id = _filters(request)
     try:
-        analytics = services.get_subject_analytics(results)
+        analytics = services.cached_subject_analytics(
+            term, session=session, school_class_id=class_id
+        )
     except ImportError:
         return JsonResponse(
             {"error": "analytics is not available in this installation"},
@@ -948,13 +1001,14 @@ def _form_error_text(form):
 @staff_required
 def transcript_page(request, pk):
     """Cumulative transcript page across all recorded terms/sessions."""
-    student = get_object_or_404(Student, pk=pk)
-    transcript = services.transcript_for_student(student)
-    return render(
-        request,
-        "eduassess_django/transcript.html",
-        {"student": student, "transcript": transcript},
+    student = get_object_or_404(
+        Student.objects.select_related("school_class"), pk=pk
     )
+    transcript = services.transcript_for_student(student)
+    context = {"student": student, "transcript": transcript,
+               "layout": _layout()}
+    context.update(_branding_context())
+    return render(request, "eduassess_django/transcript.html", context)
 
 
 @staff_required
@@ -962,8 +1016,14 @@ def transcript_pdf(request, pk):
     student = get_object_or_404(Student, pk=pk)
     from eduassess.transcript import render_transcript_pdf
 
+    kwargs = {"school_name": _school_name()}
+    params = inspect.signature(render_transcript_pdf).parameters
+    if "branding" in params:
+        kwargs["branding"] = _branding()
+    if "layout" in params:
+        kwargs["layout"] = _layout()
     pdf = render_transcript_pdf(
-        services.transcript_for_student(student), school_name=_school_name()
+        services.transcript_for_student(student), **kwargs
     )
     response = HttpResponse(pdf, content_type="application/pdf")
     response["Content-Disposition"] = (
@@ -1257,6 +1317,7 @@ def dashboard(request):
             "Grade distribution (% of subject results)",
         ),
     }
+    context.update(_branding_context())
     return render(request, "eduassess_django/dashboard.html", context)
 
 
@@ -1363,7 +1424,9 @@ def guardian_links(request, pk):
                 form = GuardianLinkForm(initial={"days": 30})
     model = _model("GuardianAccessLink")
     links = (
-        model.objects.filter(student=student).order_by("-created_at", "-id")
+        model.objects.filter(student=student)
+        .select_related("student", "created_by")
+        .order_by("-created_at", "-id")
         if model is not None else []
     )
     return render(
@@ -1546,11 +1609,9 @@ def guardian_report(request, token):
     row, student, term, session, result, workflow = _guardian_report(token)
     from django.urls import reverse
 
-    response = render(
-        request,
-        "eduassess_django/guardian_report.html",
-        {
-            "school_name": _school_name(),
+    context = _branding_context()
+    context.update({
+            "layout": _layout(),
             "student": student,
             "term": term,
             "session": session,
@@ -1561,7 +1622,9 @@ def guardian_report(request, token):
             "pdf_url": reverse(
                 "eduassess:guardian_report_pdf", kwargs={"token": token}
             ),
-        },
+    })
+    response = render(
+        request, "eduassess_django/guardian_report.html", context
     )
     return _guardian_headers(response)
 
@@ -1652,7 +1715,8 @@ def api_keys(request):
                 form = ApiKeyForm(initial={"scope": "read"})
     model = _model("ApiKey")
     keys = (
-        model.objects.all().order_by("-created_at", "-id")
+        model.objects.select_related("created_by")
+        .order_by("-created_at", "-id")
         if model is not None else []
     )
     return render(
@@ -2056,6 +2120,16 @@ def school_settings_page(request):
     """
     import json
 
+    branding_error = ""
+    try:
+        branding = services.effective_branding()
+        layout = services.effective_layout()
+    except ValueError as exc:
+        # Misconfigured EDUASSESS_BRANDING/EDUASSESS_REPORT_LAYOUT:
+        # show the error and prefill defaults so staff can fix it here
+        # (saving stores a row, which then wins over server settings).
+        branding_error = str(exc)
+        branding = layout = None
     if request.method == "POST":
         form = SchoolSettingsForm(request.POST)
         if form.is_valid():
@@ -2065,11 +2139,14 @@ def school_settings_page(request):
             messages.success(
                 request,
                 "School settings saved. They now apply to grading, "
-                "the score grid, domain traits and promotion rules.",
+                "the score grid, domain traits, promotion rules, "
+                "branding and report layout.",
             )
             return redirect("eduassess:school_settings")
     else:
         effective = services.effective_school_settings()
+        branding_dict = services.branding_to_dict(branding) if branding else {}
+        layout_dict = services.layout_to_dict(layout) if layout else {}
         form = SchoolSettingsForm(initial={
             "ca_weight": effective["ca_weight"],
             "exam_weight": effective["exam_weight"],
@@ -2082,12 +2159,36 @@ def school_settings_page(request):
             "promotion_rules": json.dumps(
                 effective["promotion_rules"], indent=2
             ),
+            "school_name": branding_dict.get("name", ""),
+            "motto": branding_dict.get("motto", ""),
+            "address": branding_dict.get("address", ""),
+            "primary_colour": branding_dict.get(
+                "primary_colour", "#1a5276"
+            ),
+            "logo_url": branding_dict.get("logo_url", ""),
+            "report_layout": layout_dict.get("layout", "classic"),
+            "show_domains": layout_dict.get("show_domains", True),
+            "show_attendance": layout_dict.get("show_attendance", True),
+            "show_remarks": layout_dict.get("show_remarks", True),
+            "show_promotion": layout_dict.get("show_promotion", True),
+            "show_position": layout_dict.get("show_position", True),
+            "report_footer_text": layout_dict.get("footer_text", ""),
         })
     row = services.school_settings_row()
     try:
         source = services.effective_school_settings()["source"]
     except ValueError:
         source = "invalid (check stored settings)"
+    # Contrast warning for the colour staff are looking at: the
+    # submitted value on POST, else the effective colour.
+    colour = None
+    if request.method == "POST":
+        colour = (request.POST.get("primary_colour") or "").strip() or None
+    elif branding is not None:
+        colour = branding.primary_colour
+    contrast_warning = (
+        services.branding_contrast_warning(colour) if colour else None
+    )
     return render(
         request,
         "eduassess_django/school_settings.html",
@@ -2096,5 +2197,10 @@ def school_settings_page(request):
             "source": source,
             "stored": row is not None,
             "updated_at": row.updated_at if row else None,
+            "branding": branding,
+            "layout": layout,
+            "branding_error": branding_error,
+            "contrast_warning": contrast_warning,
+            "header_text_colour": services.branding_text_colour(colour),
         },
     )

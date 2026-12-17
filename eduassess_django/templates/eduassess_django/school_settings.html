@@ -1,10 +1,11 @@
 {% extends "eduassess_django/base.html" %}
-{% block title %}School settings - EduAssess{% endblock %}
+{% load i18n %}
+{% block title %}{% trans "School settings" %} - EduAssess{% endblock %}
 {% block content %}
-<h1>School settings</h1>
+<h1>{% trans "School settings" %}</h1>
 <p>
-  Currently in effect from: <strong>{{ source }}</strong>
-  {% if stored %}(stored settings{% if updated_at %}, last updated {{ updated_at }}{% endif %}){% else %}(nothing stored yet &mdash; saving this page stores these values and they then win over server settings and defaults){% endif %}.
+  {% trans "Currently in effect from" %}: <strong>{{ source }}</strong>
+  {% if stored %}({% trans "stored settings" %}{% if updated_at %}, {% trans "last updated" %} {{ updated_at }}{% endif %}){% else %}({% trans "nothing stored yet — saving this page stores these values and they then win over server settings and defaults" %}){% endif %}.
 </p>
 <p>
   CA weight + exam weight must equal 100. Grade bands are JSON,
@@ -13,10 +14,32 @@
   falls back (server settings, then core defaults/examples) for that
   piece. Maximums are what the
   <a href="{% url 'eduassess:score_grid' %}">score grid</a> accepts.
+  Branding (school name, motto, address, primary colour, logo) and
+  the report layout below apply to report cards, bulk PDFs, guardian
+  reports, transcripts and the dashboard header.
 </p>
-<form method="post">
+{% if branding_error %}
+<p role="alert"><strong>{% trans "Branding/layout configuration error" %}:</strong>
+  {{ branding_error }}
+  {% trans "Fix the server settings, or save this page to store valid values." %}</p>
+{% endif %}
+{% if contrast_warning %}
+<p role="status"><strong>{% trans "Contrast warning" %}:</strong>
+  {{ contrast_warning }}</p>
+{% endif %}
+{% if branding %}
+<h2>{% trans "Branding preview" %}</h2>
+{% include "eduassess_django/_branding_header.html" with school_name=branding.name header_text_colour=header_text_colour %}
+{% endif %}
+{% if form.errors %}
+<div role="alert" aria-label="{% trans 'Form errors' %}">
+  <p><strong>{% trans "Please fix the errors below." %}</strong></p>
+  {{ form.non_field_errors }}
+</div>
+{% endif %}
+<form method="post" aria-label="{% trans 'School settings' %}">
   {% csrf_token %}
   {{ form.as_p }}
-  <button type="submit">Save school settings</button>
+  <button type="submit">{% trans "Save school settings" %}</button>
 </form>
 {% endblock %}

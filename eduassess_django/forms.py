@@ -333,7 +333,9 @@ class SchoolSettingsForm(forms.Form):
     JSON fields are edited as text and validated by
     ``services.school_settings_errors`` -- the same rules the model
     and backup restore use. Blank JSON means "fall back" for that
-    piece (Django settings, then core defaults).
+    piece (Django settings, then core defaults). v0.8 branding/layout
+    fields are validated by the core branding classes via the same
+    service function (hex colour, logo URL, layout name).
     """
 
     ca_weight = forms.FloatField(
@@ -369,6 +371,58 @@ class SchoolSettingsForm(forms.Form):
             '{"affective": [...], "psychomotor": [...]}. Blank = '
             "EDUASSESS_DOMAIN_TRAITS setting / core examples."
         ),
+    )
+    # --- v0.8 branding -------------------------------------------------
+    school_name = forms.CharField(
+        label="School name", max_length=120, required=False,
+        help_text="Printed on report cards. Blank = server setting / "
+                  "'School'.",
+    )
+    motto = forms.CharField(label="Motto", max_length=200, required=False)
+    address = forms.CharField(
+        label="Address", max_length=300, required=False,
+    )
+    primary_colour = forms.CharField(
+        label="Primary colour", max_length=20, initial="#1a5276",
+        help_text="Hex colour for report/dashboard headers, e.g. "
+                  "#1a5276. A warning is shown when white text on it "
+                  "would miss WCAG AA contrast.",
+        widget=forms.TextInput(attrs={
+            "placeholder": "#1a5276", "autocomplete": "off",
+            "aria-describedby": "id_primary_colour_helptext",
+        }),
+    )
+    logo_url = forms.CharField(
+        label="Logo URL", max_length=2048, required=False,
+        help_text="Optional http(s) URL or relative path. Referenced "
+                  "in report headers, never fetched or stored.",
+        widget=forms.TextInput(attrs={"placeholder": "https://", "inputmode": "url", "autocomplete": "off"}),
+    )
+    # --- v0.8 report layout --------------------------------------------
+    report_layout = forms.ChoiceField(
+        label="Report layout",
+        choices=[("classic", "Classic"), ("compact", "Compact")],
+        initial="classic",
+    )
+    show_domains = forms.BooleanField(
+        label="Show affective/psychomotor domains", required=False,
+        initial=True,
+    )
+    show_attendance = forms.BooleanField(
+        label="Show attendance", required=False, initial=True,
+    )
+    show_remarks = forms.BooleanField(
+        label="Show remarks", required=False, initial=True,
+    )
+    show_promotion = forms.BooleanField(
+        label="Show promotion decision", required=False, initial=True,
+    )
+    show_position = forms.BooleanField(
+        label="Show class position", required=False, initial=True,
+    )
+    report_footer_text = forms.CharField(
+        label="Report footer text", max_length=300, required=False,
+        help_text="Optional line at the foot of every report card.",
     )
     promotion_rules = forms.CharField(
         label="Promotion rules (JSON)",
@@ -409,6 +463,10 @@ class SchoolSettingsForm(forms.Form):
             for field in (
                 "ca_weight", "exam_weight", "ca_max", "exam_max",
                 "grade_bands", "domain_traits", "promotion_rules",
+                "school_name", "motto", "address", "primary_colour",
+                "logo_url", "report_layout", "show_domains",
+                "show_attendance", "show_remarks", "show_promotion",
+                "show_position", "report_footer_text",
             )
             if cleaned.get(field) is not None
         }
@@ -426,6 +484,10 @@ class SchoolSettingsForm(forms.Form):
             for field in (
                 "ca_weight", "exam_weight", "ca_max", "exam_max",
                 "grade_bands", "domain_traits", "promotion_rules",
+                "school_name", "motto", "address", "primary_colour",
+                "logo_url", "report_layout", "show_domains",
+                "show_attendance", "show_remarks", "show_promotion",
+                "show_position", "report_footer_text",
             )
         }
 

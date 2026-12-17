@@ -5,6 +5,36 @@ Format follows Keep a Changelog; versions follow Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
+### Added
+- Core `eduassess.branding`: `SchoolBranding` (name/motto/
+  address, validated `#RRGGBB` primary colour, validated logo
+  URL — `javascript:`/`data:`/protocol-relative rejected, never
+  fetched) and `ReportLayout` (classic/compact, show/hide
+  domains/attendance/remarks/promotion/position, footer text),
+  WCAG `contrast_ratio`/`best_text_colour`/`contrast_warning`.
+  Report HTML/PDF, bulk ZIP and transcript accept
+  `branding=`/`layout=`; defaults preserve prior output.
+- Django branding/layout settings (migration `0007`) on the
+  school settings page with preview and contrast warning;
+  applied to reports, bulk, guardian page/PDF, dashboard and
+  transcript. Resolution DB → `EDUASSESS_BRANDING`/
+  `EDUASSESS_REPORT_LAYOUT` settings dicts → core defaults.
+- Performance: indexes on hot paths (migration `0008`), N+1
+  fixes (prefetch/select_related, query-count smoke checks),
+  versioned broadsheet/analytics caching with explicit
+  invalidation on score save/import/grid/backup/settings
+  (per-worker LocMem caveat documented).
+- Deployment: `Dockerfile` (non-root, env-driven, healthcheck),
+  demo-labelled `docker-compose.yml`, `deploy` extra
+  (gunicorn), production settings example refusing missing/
+  placeholder secrets, `docs/deployment.md`. Image verified
+  statically only — not built in CI here.
+- Accessibility (skip-link, focus styles, aria, lang) and i18n
+  scaffold (`{% trans %}` markers, English `.po` stub,
+  `docs/localisation.md`; translations wanted, issue #5).
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

@@ -388,11 +388,25 @@ def student_to_core(db_student, term: Optional[str] = None,
     """Convert one ``Student`` row (plus its scores for term/session) to core."""
     term = normalise_term(term)
     session = normalise_session(session)
-    rows = (
-        db_student.scores.filter(term=term, session=session)
-        .select_related("subject")
-        .order_by("subject__name")
-    )
+    prefetched = getattr(
+        db_student, "_prefetched_objects_cache", {}
+    ).get("scores")
+    if prefetched is not None:
+        # ranked_results prefetches this period's scores (with subject)
+        # for the whole cohort in one query; filtering here in Python
+        # keeps an unfiltered prefetch correct too, and avoids one
+        # score query per student (the old N+1).
+        rows = [
+            row for row in prefetched
+            if row.term == term and row.session == session
+        ]
+        rows.sort(key=lambda row: row.subject.name)
+    else:
+        rows = (
+            db_student.scores.filter(term=term, session=session)
+            .select_related("subject")
+            .order_by("subject__name")
+        )
     class_name = db_student.school_class.name if db_student.school_class_id else ""
     return score_rows_to_core_student(
         db_student.student_id, db_student.full_name, class_name, list(rows),
@@ -408,11 +422,26 @@ def ranked_results(term: Optional[str] = None, school_class_id=None,
     Students with no scores in the term are included with average 0.0
     so staff can see who is missing marks; ranking is the core's.
     """
-    from .models import Student
+    from django.db.models import Prefetch
+
+    from .models import Score, Student
 
     term = normalise_term(term)
     session = normalise_session(session)
-    students = Student.objects.filter(is_active=True).select_related("school_class")
+    students = (
+        Student.objects.filter(is_active=True)
+        .select_related("school_class")
+        .prefetch_related(
+            Prefetch(
+                "scores",
+                queryset=(
+                    Score.objects.filter(term=term, session=session)
+                    .select_related("subject")
+                    .order_by("subject__name")
+                ),
+            )
+        )
+    )
     if school_class_id:
         students = students.filter(school_class_id=school_class_id)
     core_students = [student_to_core(s, term, session) for s in students]
@@ -504,6 +533,8 @@ def import_core_students(core_students, term: Optional[str] = None, actor=None,
                 f"{sorted(periods)}."
             ),
         )
+    # Scores changed: invalidate cached broadsheet/analytics.
+    bump_cache_version()
     return counts
 
 
@@ -685,7 +716,7 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
         s.student_id: s
         for s in Student.objects.filter(
             student_id__in=[r.student_id for r in results]
-        )
+        ).select_related("school_class")
     }
     # Latest approved comment per student, in one query.
     latest = {}
@@ -739,17 +770,37 @@ def bulk_entries(term: Optional[str] = None, session: Optional[str] = "",
 
 
 def build_bulk_zip(term: Optional[str] = None, session: Optional[str] = "",
-                   school_class_id=None, school_name: str = "School",
-                   config: Optional[GradingConfig] = None):
-    """Return ``(zip_bytes, manifest)`` of approved-only report PDFs."""
+                   school_class_id=None, school_name: str = "",
+                   config: Optional[GradingConfig] = None,
+                   branding=None, layout=None):
+    """Return ``(zip_bytes, manifest)`` of approved-only report PDFs.
+
+    Branding/layout default to the school's effective branding/layout
+    (v0.8) and are passed to the core bulk builder when it accepts
+    them; ``school_name`` still overrides the printed name for
+    backwards compatibility with pre-v0.8 callers.
+    """
+    import inspect
+
     from eduassess.bulk import build_bulk_report_zip
 
+    if branding is None:
+        branding = effective_branding()
+    if layout is None:
+        layout = effective_layout()
     entries = bulk_entries(
         term, session=session, school_class_id=school_class_id, config=config
     )
-    return build_bulk_report_zip(
-        entries, school_name=school_name, term=normalise_term(term)
-    )
+    kwargs = {
+        "school_name": school_name or branding.name,
+        "term": normalise_term(term),
+    }
+    params = inspect.signature(build_bulk_report_zip).parameters
+    if "branding" in params:
+        kwargs["branding"] = branding
+    if "layout" in params:
+        kwargs["layout"] = layout
+    return build_bulk_report_zip(entries, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -1280,7 +1331,9 @@ def resolve_guardian_link(signed_token, record_access=True):
     except (signing.BadSignature, ValueError):
         return None
     row = (
-        GuardianAccessLink.objects.select_related("student")
+        GuardianAccessLink.objects.select_related(
+            "student", "student__school_class"
+        )
         .filter(token_hash=_hash_token(raw_token))
         .first()
     )
@@ -1853,6 +1906,10 @@ def school_settings_errors(values) -> dict:
                 validator(values[field])
             except ValueError as exc:
                 add(field, str(exc))
+    if any(field in values for field in BRANDING_LAYOUT_FIELDS):
+        for field, messages in branding_layout_errors(values).items():
+            for message in messages:
+                add(field, message)
     return errors
 
 
@@ -1867,7 +1924,7 @@ def clean_school_settings(values) -> dict:
                 for message in messages
             )
         )
-    return {
+    cleaned = {
         "ca_weight": float(values.get("ca_weight", DEFAULT_CA_WEIGHT)),
         "exam_weight": float(values.get("exam_weight", DEFAULT_EXAM_WEIGHT)),
         "ca_max": float(values.get("ca_max", DEFAULT_CA_MAX)),
@@ -1878,6 +1935,12 @@ def clean_school_settings(values) -> dict:
             values.get("promotion_rules")
         ),
     }
+    # Branding/layout are included only when the caller supplied any
+    # of them, so restoring a pre-v0.8 backup (which has none) leaves
+    # the stored branding untouched instead of resetting it.
+    if any(field in values for field in BRANDING_LAYOUT_FIELDS):
+        cleaned.update(clean_branding_layout(values))
+    return cleaned
 
 
 def school_settings_row():
@@ -1951,6 +2014,9 @@ def effective_school_settings() -> dict:
     if not cleaned["grade_bands"]:
         cleaned["grade_bands"] = default_grade_bands()
     cleaned["source"] = source
+    # Branding/layout are deliberately not merged in here: this dict
+    # drives grading, and a branding misconfiguration must not break
+    # grade computation. Use effective_branding()/effective_layout().
     return cleaned
 
 
@@ -1997,6 +2063,8 @@ def save_school_settings(values, actor=None):
             f"{len(cleaned['grade_bands'])} grade band(s)."
         ),
     )
+    # Grading/branding changed: cached broadsheet/analytics are stale.
+    bump_cache_version()
     return row
 
 
@@ -2220,6 +2288,8 @@ def save_score_grid(school_class, subject, term, session, posted,
                 f"errors {len(outcome['errors'])}."
             ).replace("  ", " "),
         )
+    if outcome["valid"]:
+        bump_cache_version()
     return {
         "saved": len(outcome["valid"]),
         "skipped": outcome["skipped"],
@@ -2466,6 +2536,19 @@ def export_backup(include_audit: bool = True) -> dict:
                 "grade_bands": settings_row.grade_bands,
                 "domain_traits": settings_row.domain_traits,
                 "promotion_rules": settings_row.promotion_rules,
+                # v0.8 branding/layout (not secret; logo is a URL).
+                "school_name": settings_row.school_name,
+                "motto": settings_row.motto,
+                "address": settings_row.address,
+                "primary_colour": settings_row.primary_colour,
+                "logo_url": settings_row.logo_url,
+                "report_layout": settings_row.report_layout,
+                "show_domains": settings_row.show_domains,
+                "show_attendance": settings_row.show_attendance,
+                "show_remarks": settings_row.show_remarks,
+                "show_promotion": settings_row.show_promotion,
+                "show_position": settings_row.show_position,
+                "report_footer_text": settings_row.report_footer_text,
             }
             if settings_row is not None else None
         ),
@@ -3102,6 +3185,7 @@ def import_backup(data, dry_run: bool = True, actor=None) -> dict:
                     f"{len(report['errors'])}."
                 ),
             )
+        bump_cache_version()
     return finish()
 
 
@@ -3228,3 +3312,510 @@ def health_status() -> dict:
         "ai_configured": ai_configured(),
         "counts": counts,
     }
+
+
+# ---------------------------------------------------------------------------
+# v0.8: school branding + report layout, broadsheet/analytics caching
+# ---------------------------------------------------------------------------
+#
+# Branding/layout resolution order, mirroring school settings:
+#   1. the SchoolSettings singleton row, when it exists -- blank text
+#      fields fall through to the next layer, but the row's
+#      primary_colour / report_layout / show_* values always apply
+#      once a row exists (they have non-blank defaults, like the
+#      grading weights);
+#   2. Django settings dicts EDUASSESS_BRANDING (keys: name, motto,
+#      address, primary_colour, logo_url) and EDUASSESS_REPORT_LAYOUT
+#      (keys: layout, show_domains, show_attendance, show_remarks,
+#      show_promotion, show_position, footer_text); the legacy
+#      EDUASSESS_SCHOOL_NAME setting still supplies the name;
+#   3. core defaults (eduassess.branding.DEFAULT_BRANDING /
+#      DEFAULT_LAYOUT: #1a5276, classic, every section shown).
+# Validation is the core's: values are constructed as
+# eduassess.branding.SchoolBranding / ReportLayout, so hex colour,
+# logo URL, layout name and text lengths follow exactly the core
+# rules. Invalid configured values raise ValueError -- loud, never
+# silently replaced.
+#
+# Caching: cached_broadsheet / cached_subject_analytics store the
+# plain-dict results in Django's cache under versioned keys
+# (eduassess:<kind>:v<version>:<digest>). The version is a counter in
+# the cache itself; bump_cache_version() invalidates every cached
+# period at once by moving to a new version (old entries expire on
+# their own). It is called explicitly after score imports, score-grid
+# saves, backup restores and school-settings saves, and from Score
+# post_save/post_delete signals (apps.py) so admin edits invalidate
+# too. With no cache backend configured (or a dummy backend) every
+# call simply recomputes -- caching is an optimisation, never a
+# correctness requirement. Timeout: EDUASSESS_CACHE_TIMEOUT seconds
+# (default 300; 0 disables storing).
+
+BRANDING_DB_FIELDS = (
+    "school_name", "motto", "address", "primary_colour", "logo_url",
+)
+LAYOUT_DB_FIELDS = (
+    "report_layout", "show_domains", "show_attendance", "show_remarks",
+    "show_promotion", "show_position", "report_footer_text",
+)
+BRANDING_LAYOUT_FIELDS = BRANDING_DB_FIELDS + LAYOUT_DB_FIELDS
+
+DEFAULT_PRIMARY_COLOUR = "#1a5276"
+DEFAULT_REPORT_LAYOUT = "classic"
+_LAYOUT_SHOW_FIELDS = (
+    "show_domains", "show_attendance", "show_remarks",
+    "show_promotion", "show_position",
+)
+
+
+def _core_branding():
+    """The core ``eduassess.branding`` module, or ``None`` if absent."""
+    try:
+        from eduassess import branding
+
+        return branding
+    except ImportError:
+        return None
+
+
+def _make_branding(values):
+    """Core SchoolBranding from a core-keyed dict (name/motto/...)."""
+    module = _core_branding()
+    if module is not None:
+        return module.branding_from_dict(values)
+    # Core branding unavailable (older core checkout): a plain
+    # namespace with the same attributes, so templates/renderers that
+    # only read attributes keep working. Validation is then the
+    # structural fallback in branding_layout_errors.
+    import types
+
+    return types.SimpleNamespace(
+        name=values.get("name", ""),
+        motto=values.get("motto", ""),
+        address=values.get("address", ""),
+        primary_colour=values.get("primary_colour", DEFAULT_PRIMARY_COLOUR),
+        logo_url=values.get("logo_url", ""),
+    )
+
+
+def _make_layout(values):
+    """Core ReportLayout from a core-keyed dict (layout/show_*/...)."""
+    module = _core_branding()
+    if module is not None:
+        return module.layout_from_dict(values)
+    import types
+
+    layout = values.get("layout", DEFAULT_REPORT_LAYOUT)
+    return types.SimpleNamespace(
+        layout=layout,
+        is_compact=layout == "compact",
+        show_domains=values.get("show_domains", True),
+        show_attendance=values.get("show_attendance", True),
+        show_remarks=values.get("show_remarks", True),
+        show_promotion=values.get("show_promotion", True),
+        show_position=values.get("show_position", True),
+        footer_text=values.get("footer_text", ""),
+    )
+
+
+def branding_to_dict(branding) -> dict:
+    """Plain dict (core keys) for a branding object."""
+    if hasattr(branding, "to_dict"):
+        return branding.to_dict()
+    return {
+        "name": getattr(branding, "name", ""),
+        "motto": getattr(branding, "motto", ""),
+        "address": getattr(branding, "address", ""),
+        "primary_colour": getattr(
+            branding, "primary_colour", DEFAULT_PRIMARY_COLOUR
+        ),
+        "logo_url": getattr(branding, "logo_url", ""),
+    }
+
+
+def layout_to_dict(layout) -> dict:
+    """Plain dict (core keys) for a layout object."""
+    if hasattr(layout, "to_dict"):
+        return layout.to_dict()
+    return {
+        "layout": getattr(layout, "layout", DEFAULT_REPORT_LAYOUT),
+        "show_domains": getattr(layout, "show_domains", True),
+        "show_attendance": getattr(layout, "show_attendance", True),
+        "show_remarks": getattr(layout, "show_remarks", True),
+        "show_promotion": getattr(layout, "show_promotion", True),
+        "show_position": getattr(layout, "show_position", True),
+        "footer_text": getattr(layout, "footer_text", ""),
+    }
+
+
+def branding_layout_errors(values) -> dict:
+    """Field -> [messages] for branding/layout values; ``{}`` if valid.
+
+    ``values`` uses DB field names (``school_name``, ``report_layout``,
+    ``report_footer_text``, ...); missing fields take defaults. Each
+    field is validated by constructing the core
+    ``SchoolBranding``/``ReportLayout`` with only that field changed,
+    so the error lands on the field that caused it and the rules are
+    exactly the core's (``#RRGGBB`` colour, http(s)/relative logo URL,
+    classic/compact layout, boolean show_* flags, length caps).
+    Pure: used by the model, the settings form and backup restore.
+    """
+    errors = {}
+
+    def add(field, message):
+        errors.setdefault(field, []).append(message)
+
+    module = _core_branding()
+    if module is None:
+        # Structural fallback for a core without eduassess.branding.
+        import re
+
+        colour = values.get("primary_colour", DEFAULT_PRIMARY_COLOUR)
+        if not isinstance(colour, str) or not re.match(
+            r"^#[0-9a-fA-F]{6}$", colour.strip()
+        ):
+            add("primary_colour",
+                "primary_colour must be a #RRGGBB hex colour")
+        logo = values.get("logo_url", "") or ""
+        if logo and not str(logo).startswith(("http://", "https://", "/")):
+            add("logo_url",
+                "logo_url must be an http:// or https:// URL or a "
+                "relative path")
+        if values.get("report_layout", DEFAULT_REPORT_LAYOUT) not in (
+            "classic", "compact",
+        ):
+            add("report_layout", "layout must be one of ('classic', 'compact')")
+        for field in _LAYOUT_SHOW_FIELDS:
+            if field in values and not isinstance(values[field], bool):
+                add(field, f"{field} must be a boolean")
+        return errors
+
+    branding_base = {
+        "name": "", "motto": "", "address": "",
+        "primary_colour": DEFAULT_PRIMARY_COLOUR, "logo_url": "",
+    }
+    for db_field, core_key in (
+        ("school_name", "name"), ("motto", "motto"),
+        ("address", "address"), ("primary_colour", "primary_colour"),
+        ("logo_url", "logo_url"),
+    ):
+        if db_field not in values:
+            continue
+        candidate = dict(branding_base)
+        candidate[core_key] = values[db_field]
+        try:
+            module.SchoolBranding(**candidate)
+        except (TypeError, ValueError) as exc:
+            add(db_field, str(exc))
+    layout_base = {
+        "layout": DEFAULT_REPORT_LAYOUT, "footer_text": "",
+        **{field: True for field in _LAYOUT_SHOW_FIELDS},
+    }
+    for db_field, core_key in (
+        ("report_layout", "layout"),
+        ("report_footer_text", "footer_text"),
+        *((field, field) for field in _LAYOUT_SHOW_FIELDS),
+    ):
+        if db_field not in values:
+            continue
+        candidate = dict(layout_base)
+        candidate[core_key] = values[db_field]
+        try:
+            module.ReportLayout(**candidate)
+        except (TypeError, ValueError) as exc:
+            add(db_field, str(exc))
+    return errors
+
+
+def clean_branding_layout(values) -> dict:
+    """Validated branding/layout dict (DB field names, defaults filled).
+
+    Normalisation (stripped text, lower-cased colour/layout) is the
+    core's. Raises ``ValueError`` naming the offending fields.
+    """
+    errors = branding_layout_errors(values)
+    if errors:
+        raise ValueError(
+            "; ".join(
+                f"{field}: {message}"
+                for field, messages in errors.items()
+                for message in messages
+            )
+        )
+    branding = _make_branding({
+        "name": values.get("school_name", "") or "",
+        "motto": values.get("motto", "") or "",
+        "address": values.get("address", "") or "",
+        "primary_colour": (
+            values.get("primary_colour") or DEFAULT_PRIMARY_COLOUR
+        ),
+        "logo_url": values.get("logo_url", "") or "",
+    })
+    layout = _make_layout({
+        "layout": values.get("report_layout") or DEFAULT_REPORT_LAYOUT,
+        "footer_text": values.get("report_footer_text", "") or "",
+        **{
+            field: values.get(field, True)
+            for field in _LAYOUT_SHOW_FIELDS
+        },
+    })
+    branding_dict = branding_to_dict(branding)
+    layout_dict = layout_to_dict(layout)
+    return {
+        "school_name": branding_dict["name"],
+        "motto": branding_dict["motto"],
+        "address": branding_dict["address"],
+        "primary_colour": branding_dict["primary_colour"],
+        "logo_url": branding_dict["logo_url"],
+        "report_layout": layout_dict["layout"],
+        "show_domains": layout_dict["show_domains"],
+        "show_attendance": layout_dict["show_attendance"],
+        "show_remarks": layout_dict["show_remarks"],
+        "show_promotion": layout_dict["show_promotion"],
+        "show_position": layout_dict["show_position"],
+        "report_footer_text": layout_dict["footer_text"],
+    }
+
+
+def _settings_dict(name) -> dict:
+    value = _setting(name, None)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{name} must be a dict")
+    return dict(value)
+
+
+def effective_branding():
+    """Effective core ``SchoolBranding``: DB row > settings > defaults.
+
+    Blank text fields on the row fall through to the
+    ``EDUASSESS_BRANDING`` dict (and ``EDUASSESS_SCHOOL_NAME`` for the
+    name); a stored row's ``primary_colour`` always applies. With
+    nothing configured the name is ``"School"`` and the colour the
+    core default, matching pre-v0.8 rendering.
+    """
+    merged = {
+        "name": "", "motto": "", "address": "",
+        "primary_colour": DEFAULT_PRIMARY_COLOUR, "logo_url": "",
+    }
+    configured = _settings_dict("EDUASSESS_BRANDING")
+    if "school_name" in configured and "name" not in configured:
+        configured["name"] = configured["school_name"]
+    for key in merged:
+        value = configured.get(key)
+        if value not in (None, ""):
+            merged[key] = value
+    if not merged["name"]:
+        merged["name"] = _setting("EDUASSESS_SCHOOL_NAME", "") or ""
+    row = school_settings_row()
+    if row is not None:
+        for db_field, core_key in (
+            ("school_name", "name"), ("motto", "motto"),
+            ("address", "address"), ("primary_colour", "primary_colour"),
+            ("logo_url", "logo_url"),
+        ):
+            value = getattr(row, db_field, "")
+            if value not in (None, ""):
+                merged[core_key] = value
+    if not merged["name"]:
+        merged["name"] = "School"
+    return _make_branding(merged)
+
+
+def effective_layout():
+    """Effective core ``ReportLayout``: DB row > settings > defaults.
+
+    Once a SchoolSettings row exists its layout/show_* values apply
+    as stored (the settings page prefills the effective values, so
+    saving never silently changes the layout).
+    """
+    merged = {
+        "layout": DEFAULT_REPORT_LAYOUT, "footer_text": "",
+        **{field: True for field in _LAYOUT_SHOW_FIELDS},
+    }
+    configured = _settings_dict("EDUASSESS_REPORT_LAYOUT")
+    if "report_layout" in configured and "layout" not in configured:
+        configured["layout"] = configured["report_layout"]
+    if "report_footer_text" in configured and "footer_text" not in configured:
+        configured["footer_text"] = configured["report_footer_text"]
+    for key in merged:
+        if key in configured and configured[key] is not None:
+            merged[key] = configured[key]
+    row = school_settings_row()
+    if row is not None:
+        merged["layout"] = row.report_layout
+        merged["footer_text"] = row.report_footer_text
+        for field in _LAYOUT_SHOW_FIELDS:
+            merged[field] = getattr(row, field)
+    return _make_layout(merged)
+
+
+def branding_contrast_warning(colour=None):
+    """WCAG contrast warning for a colour (default: effective), or None.
+
+    Passes through the core ``contrast_warning``: a message when white
+    text on the colour misses WCAG AA 4.5:1, else ``None``. An
+    invalid colour returns the validation message instead of raising,
+    so the settings page can show it next to the field.
+    """
+    module = _core_branding()
+    if module is None:
+        return None
+    if colour is None:
+        colour = effective_branding().primary_colour
+    try:
+        return module.contrast_warning(colour)
+    except (TypeError, ValueError) as exc:
+        return str(exc)
+
+
+def branding_text_colour(colour=None) -> str:
+    """Readable text colour (``#ffffff``/``#000000``) on a background."""
+    module = _core_branding()
+    if colour is None:
+        colour = effective_branding().primary_colour
+    if module is None:
+        return "#ffffff"
+    try:
+        return module.best_text_colour(colour)
+    except (TypeError, ValueError):
+        return "#ffffff"
+
+
+# --- Broadsheet/analytics cache ---------------------------------------------
+
+CACHE_VERSION_KEY = "eduassess:cache-version"
+DEFAULT_CACHE_TIMEOUT = 300
+
+
+def _django_cache():
+    try:
+        from django.core.cache import cache
+
+        return cache
+    except Exception:
+        # No Django / settings not configured: caching is off and
+        # every call recomputes.
+        return None
+
+
+def cache_version(cache=None) -> int:
+    """Current cache version (1 when unset/unavailable)."""
+    backend = cache if cache is not None else _django_cache()
+    if backend is None:
+        return 1
+    try:
+        version = backend.get(CACHE_VERSION_KEY)
+        if version is None:
+            backend.add(CACHE_VERSION_KEY, 1, timeout=None)
+            return 1
+        return int(version)
+    except Exception:
+        return 1
+
+
+def bump_cache_version(cache=None):
+    """Invalidate all cached broadsheet/analytics entries at once.
+
+    Increments the version counter; entries under older versions are
+    simply never read again and expire by timeout. Returns the new
+    version, or ``None`` when no cache backend is available (nothing
+    to invalidate). Never raises: a cache failure must not fail a
+    score import or grid save.
+    """
+    backend = cache if cache is not None else _django_cache()
+    if backend is None:
+        return None
+    try:
+        return backend.incr(CACHE_VERSION_KEY)
+    except ValueError:
+        # Key absent (first bump, or it expired): start at 2 so any
+        # entries written under the implicit version 1 are stale.
+        try:
+            backend.set(CACHE_VERSION_KEY, 2, timeout=None)
+            return 2
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+def cache_key(kind, term, session, school_class_id=None, version=None,
+              cache=None) -> str:
+    """Versioned cache key for one period/cohort.
+
+    Term/session/class are hashed, so arbitrary period labels (spaces,
+    slashes) never reach the cache backend as raw key characters.
+    """
+    import hashlib
+
+    digest = hashlib.sha256(
+        f"{kind}\0{session}\0{term}\0{school_class_id or ''}".encode("utf-8")
+    ).hexdigest()[:24]
+    if version is None:
+        version = cache_version(cache)
+    return f"eduassess:{kind}:v{version}:{digest}"
+
+
+def _cache_timeout() -> int:
+    value = _setting("EDUASSESS_CACHE_TIMEOUT", DEFAULT_CACHE_TIMEOUT)
+    try:
+        timeout = int(value)
+    except (TypeError, ValueError):
+        raise ValueError("EDUASSESS_CACHE_TIMEOUT must be an integer")
+    return max(timeout, 0)
+
+
+def _cached_period(kind, term, session, school_class_id, builder,
+                   cache=None):
+    term = normalise_term(term)
+    session = normalise_session(session)
+    backend = cache if cache is not None else _django_cache()
+    timeout = _cache_timeout()
+    key = None
+    if backend is not None and timeout > 0:
+        key = cache_key(kind, term, session, school_class_id,
+                        cache=backend)
+        try:
+            hit = backend.get(key)
+        except Exception:
+            hit = None
+        if hit is not None:
+            return hit
+    value = builder(term, session, school_class_id)
+    if key is not None:
+        try:
+            backend.set(key, value, timeout=timeout)
+        except Exception:
+            pass  # Caching must never break the page.
+    return value
+
+
+def cached_broadsheet(term=None, session="", school_class_id=None,
+                      cache=None) -> dict:
+    """Broadsheet dict for a period/cohort, cached by versioned key.
+
+    Invalidated by :func:`bump_cache_version` on score
+    save/import/grid-save/backup-restore/settings-save (see the v0.8
+    header comment). ``cache`` is injectable for tests.
+    """
+    return _cached_period(
+        "broadsheet", term, session, school_class_id,
+        lambda t, s, class_id: get_broadsheet(
+            ranked_results(t, school_class_id=class_id, session=s)
+        ),
+        cache=cache,
+    )
+
+
+def cached_subject_analytics(term=None, session="", school_class_id=None,
+                             cache=None) -> dict:
+    """Subject-analytics dict for a period/cohort, cached like the
+    broadsheet (same invalidation)."""
+    return _cached_period(
+        "analytics", term, session, school_class_id,
+        lambda t, s, class_id: get_subject_analytics(
+            ranked_results(t, school_class_id=class_id, session=s)
+        ),
+        cache=cache,
+    )

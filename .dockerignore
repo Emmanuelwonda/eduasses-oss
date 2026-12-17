@@ -1,0 +1,14 @@
+.git
+.github
+__pycache__
+*.py[cod]
+*.egg-info
+build
+dist
+.venv
+.env
+*.sqlite3
+db.sqlite3
+staticfiles
+tests
+docs

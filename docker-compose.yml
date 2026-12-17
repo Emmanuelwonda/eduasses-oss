@@ -1,0 +1,43 @@
+# EduAssess OSS -- DEMO / single-school compose file (v0.8).
+#
+# This runs ONE container with SQLite on a named volume. It is a
+# starting point for trying EduAssess or running a single small school
+# on one host -- not a scaled production topology (see
+# docs/deployment.md for Postgres, shared cache, static files, HTTPS
+# and multi-replica notes).
+#
+# BEFORE FIRST RUN you must replace the change-me placeholders below:
+# the app deliberately refuses to start with a change-me secret.
+# Generate a secret key with:
+#   python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+# Put real values in a local .env file or your platform's secret store;
+# never commit a real secret key or API key to git.
+services:
+  web:
+    build: .
+    # Demo label: synthetic-data trial / single small school only.
+    labels:
+      - "eduassess.deployment=demo-single-container"
+    ports:
+      - "8000:8000"
+    environment:
+      # REQUIRED: replace with a real, private value (see above).
+      DJANGO_SECRET_KEY: "change-me-generate-a-real-secret-key"
+      # Your hostname(s), comma-separated. localhost for a local trial.
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      DJANGO_DEBUG: "0"
+      EDUASSESS_SCHOOL_NAME: "Synthetic Demo School"
+      # Optional: read-scoped API key (created in the staff API-keys
+      # page) for a real container healthcheck. Leave unset for the
+      # liveness-only check; never commit a real key here.
+      # EDUASSESS_HEALTHCHECK_KEY: "change-me-or-remove"
+      # Optional AI provider (mock provider is used without these;
+      # comments still need teacher approval either way):
+      # EDUASSESS_AI_API_KEY: "change-me-or-remove"
+      # EDUASSESS_AI_MODEL: "change-me-model-name"
+    volumes:
+      - eduassess-data:/data
+    restart: unless-stopped
+
+volumes:
+  eduassess-data:

@@ -207,6 +207,7 @@ class SchoolSettingsAdmin(admin.ModelAdmin):
     # which prefills effective values; the admin inspects/edits the
     # same single row. Validation is the model's clean().
     list_display = (
+        "school_name", "primary_colour", "report_layout",
         "ca_weight", "exam_weight", "ca_max", "exam_max",
         "updated_by", "updated_at",
     )

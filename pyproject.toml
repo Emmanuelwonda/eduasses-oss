@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eduassess-oss"
-version = "0.7.0"
+version = "0.8.0"
 description = "Open-source AI assessment and gradebook toolkit with teacher-approved AI report comments"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,6 +31,7 @@ dependencies = []
 
 [project.optional-dependencies]
 django = ["Django>=5.0,<6.0"]
+deploy = ["gunicorn>=21.2"]
 
 [project.scripts]
 eduassess = "eduassess.cli:main"
@@ -45,4 +46,4 @@ Changelog = "https://github.com/Emmanuelwonda/eduasses-oss/blob/main/CHANGELOG.m
 include = ["eduassess*"]
 
 [tool.setuptools.package-data]
-eduassess_django = ["templates/eduassess_django/*.html"]
+eduassess_django = ["templates/eduassess_django/*.html", "locale/*/LC_MESSAGES/*.po"]

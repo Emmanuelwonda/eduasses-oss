@@ -1,5 +1,5 @@
-<!DOCTYPE html>
-<html lang="en">
+{% load i18n %}{% get_current_language as LANGUAGE_CODE %}<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE|default:'en' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,29 +16,41 @@
     textarea { width: 100%; max-width: 40rem; }
     .visually-hidden { position: absolute; width: 1px; height: 1px;
       overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .skip-link { position: absolute; left: -9999px; top: 0;
+      background: #fff; color: #000; padding: .5rem 1rem; z-index: 10; }
+    .skip-link:focus { left: 0; }
+    a:focus-visible, button:focus-visible, input:focus-visible,
+    select:focus-visible, textarea:focus-visible {
+      outline: 3px solid #1a5276; outline-offset: 2px; }
+    .school-header { padding: .8rem 1rem; margin-bottom: 1rem; }
+    .school-logo { max-height: 4rem; vertical-align: middle; }
+    .errorlist { color: #b00; }
   </style>
 </head>
 <body>
-  <nav>
-    <a href="{% url 'eduassess:dashboard' %}">Dashboard</a>
-    <a href="{% url 'eduassess:results' %}">Results</a>
-    <a href="{% url 'eduassess:broadsheet' %}">Broadsheet</a>
-    <a href="{% url 'eduassess:analytics' %}">Analytics</a>
-    <a href="{% url 'eduassess:score_grid' %}">Score grid</a>
-    <a href="{% url 'eduassess:csv_import' %}">Import CSV/XLSX</a>
-    <a href="{% url 'eduassess:audit_log' %}">Audit log</a>
-    <a href="{% url 'eduassess:backup' %}">Backup</a>
-    <a href="{% url 'eduassess:school_settings' %}">School settings</a>
-    <a href="{% url 'eduassess:outbox' %}">Outbox</a>
-    <a href="{% url 'eduassess:api_keys' %}">API keys</a>
+  <a class="skip-link" href="#main">{% trans "Skip to main content" %}</a>
+  <nav aria-label="{% trans 'EduAssess staff' %}">
+    <a href="{% url 'eduassess:dashboard' %}">{% trans "Dashboard" %}</a>
+    <a href="{% url 'eduassess:results' %}">{% trans "Results" %}</a>
+    <a href="{% url 'eduassess:broadsheet' %}">{% trans "Broadsheet" %}</a>
+    <a href="{% url 'eduassess:analytics' %}">{% trans "Analytics" %}</a>
+    <a href="{% url 'eduassess:score_grid' %}">{% trans "Score grid" %}</a>
+    <a href="{% url 'eduassess:csv_import' %}">{% trans "Import CSV/XLSX" %}</a>
+    <a href="{% url 'eduassess:audit_log' %}">{% trans "Audit log" %}</a>
+    <a href="{% url 'eduassess:backup' %}">{% trans "Backup" %}</a>
+    <a href="{% url 'eduassess:school_settings' %}">{% trans "School settings" %}</a>
+    <a href="{% url 'eduassess:outbox' %}">{% trans "Outbox" %}</a>
+    <a href="{% url 'eduassess:api_keys' %}">{% trans "API keys" %}</a>
   </nav>
   {% if messages %}
-    <ul class="messages">
+    <ul class="messages" aria-live="polite">
       {% for message in messages %}
         <li class="{{ message.tags }}">{{ message }}</li>
       {% endfor %}
     </ul>
   {% endif %}
+  <main id="main" tabindex="-1">
   {% block content %}{% endblock %}
+  </main>
 </body>
 </html>

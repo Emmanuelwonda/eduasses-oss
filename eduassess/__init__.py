@@ -1,6 +1,6 @@
 """EduAssess OSS: open-source AI assessment and gradebook toolkit."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 from .ai import (
     PROMPT_VERSION, AIError, CommentWorkflow, MockProvider,
@@ -12,6 +12,10 @@ from .broadsheet import (
     render_broadsheet_html,
     student_progress,
     subject_analytics,
+)
+from .branding import (
+    ReportLayout, SchoolBranding, best_text_colour, contrast_ratio,
+    contrast_warning,
 )
 from .bulk import BulkEntry, build_bulk_report_zip
 from .domains import (
@@ -34,6 +38,8 @@ __all__ = [
     "broadsheet", "export_broadsheet_csv", "render_broadsheet_html",
     "student_progress", "subject_analytics",
     "BulkEntry", "build_bulk_report_zip",
+    "SchoolBranding", "ReportLayout", "contrast_ratio",
+    "best_text_colour", "contrast_warning",
     "class_summary", "grade_for", "rank_students", "weighted_total",
     "render_report_card_pdf", "EXAMPLE_BANDS", "GradeBand", "GradingConfig", "Student", "SubjectScore",
     "AttendanceSummary", "DomainConfig", "DomainRating", "PromotionDecision",

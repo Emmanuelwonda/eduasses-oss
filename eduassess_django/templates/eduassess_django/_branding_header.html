@@ -1,0 +1,14 @@
+{% load i18n %}{% comment %}
+School branding header (v0.8). Expects: branding (core SchoolBranding
+or None), school_name, header_text_colour. All values are escaped by
+Django autoescaping; primary_colour/logo_url were validated by the
+core branding classes before they could be stored.
+{% endcomment %}
+<header class="school-header"{% if branding %} style="background:{{ branding.primary_colour }};color:{{ header_text_colour|default:'#ffffff' }}"{% endif %}>
+  {% if branding and branding.logo_url %}
+  <img class="school-logo" src="{{ branding.logo_url }}" alt="{{ school_name }} {% trans 'logo' %}">
+  {% endif %}
+  <p class="school-name"><strong>{{ school_name }}</strong></p>
+  {% if branding and branding.motto %}<p><em>{{ branding.motto }}</em></p>{% endif %}
+  {% if branding and branding.address %}<p>{{ branding.address }}</p>{% endif %}
+</header>

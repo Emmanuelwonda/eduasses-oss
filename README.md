@@ -4,7 +4,7 @@ An open-source AI assessment and gradebook toolkit for West African schools —
 and any school that wants configurable grading with **teacher-approved** AI
 report comments.
 
-> **Honest status:** this is a new project (v0.7.0). It is built
+> **Honest status:** this is a new project (v0.8.0). It is built
 > and tested with synthetic data only. It has **no live school users yet**,
 > and the AI comment feature has not been run against a real provider in
 > production. The mock provider is the default for demos and tests.
@@ -31,6 +31,31 @@ provider. EduAssess takes the opposite approach:
   the student's real scores; a mismatch rejects the whole suggestion.
 - **Honest not-configured state** — with no API key set, AI features report
   `not_configured`. No fake comment is ever substituted.
+
+## What's in v0.8
+
+- **School branding** — name, motto, address, primary colour
+  (validated hex, WCAG contrast helper + warning) and logo URL
+  (validated, never fetched server-side) applied to report
+  HTML/PDF headers, guardian pages and the dashboard
+  (migration `0007`).
+- **Report layout options** — classic/compact, show/hide
+  domains, attendance, remarks, promotion and position, plus
+  footer text; respected by single, bulk and guardian reports.
+- **Performance** — database indexes on hot paths (migration
+  `0008`), N+1 fixes with query-count smoke checks, and
+  versioned broadsheet/analytics caching invalidated on score
+  save/import (shared cache recommended for multi-worker hosts).
+- **Deployment readiness** — `Dockerfile` + demo-labelled
+  `docker-compose.yml` (non-root, env-driven, healthcheck),
+  production settings example, and
+  [docs/deployment.md](docs/deployment.md) (Docker/Render/
+  Railway/VPS, env table, HTTPS/guardian-link notes, backups).
+  The Docker image is verified statically; build it on your host.
+- **Accessibility + i18n scaffold** — skip-link, focus styles,
+  aria labels, `{% trans %}` markers and an English locale stub.
+  Translations are wanted — see
+  [docs/localisation.md](docs/localisation.md) and issue #5.
 
 ## What's in v0.7
 

@@ -1,0 +1,204 @@
+# EduAssess OSS -- English message catalogue (stub, v0.8).
+#
+# English is the source language: every msgstr below is intentionally
+# empty, so Django falls back to the msgid itself. This file exists so
+# translators have a starting point and so `makemessages` has a locale
+# to update. To add a language, copy this file to
+# locale/<lang>/LC_MESSAGES/django.po, translate the msgstr entries,
+# and compile with `python manage.py compilemessages`. See
+# docs/localisation.md -- translations are wanted (issue #5); only
+# English ships today, and untranslated strings stay English.
+msgid ""
+msgstr ""
+"Project-Id-Version: eduassess-oss\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+
+msgid "Absent"
+msgstr ""
+
+msgid "Affective and psychomotor domains"
+msgstr ""
+
+msgid "Analytics"
+msgstr ""
+
+msgid "API keys"
+msgstr ""
+
+msgid "Attendance"
+msgstr ""
+
+msgid "Audit log"
+msgstr ""
+
+msgid "Average"
+msgstr ""
+
+msgid "Backup"
+msgstr ""
+
+msgid "Branding preview"
+msgstr ""
+
+msgid "Branding/layout configuration error"
+msgstr ""
+
+msgid "Broadsheet"
+msgstr ""
+
+msgid "Choose session and term"
+msgstr ""
+
+msgid "Classes"
+msgstr ""
+
+msgid "Contrast warning"
+msgstr ""
+
+msgid "Cumulative average"
+msgstr ""
+
+msgid "Cumulative transcript"
+msgstr ""
+
+msgid "Currently in effect from"
+msgstr ""
+
+msgid "Dashboard"
+msgstr ""
+
+msgid "Domain"
+msgstr ""
+
+msgid "Domain ratings (1 to 5, 5 is highest)"
+msgstr ""
+
+msgid "Download this report as PDF"
+msgstr ""
+
+msgid "EduAssess staff"
+msgstr ""
+
+msgid "Fix the server settings, or save this page to store valid values."
+msgstr ""
+
+msgid "Form errors"
+msgstr ""
+
+msgid "Grade"
+msgstr ""
+
+msgid "Grade distribution"
+msgstr ""
+
+msgid "Import CSV/XLSX"
+msgstr ""
+
+msgid "last updated"
+msgstr ""
+
+msgid "logo"
+msgstr ""
+
+msgid "No scores recorded yet; no cumulative average."
+msgstr ""
+
+msgid "No subject scores recorded for this term."
+msgstr ""
+
+msgid "nothing stored yet — saving this page stores these values and they then win over server settings and defaults"
+msgstr ""
+
+msgid "Outbox"
+msgstr ""
+
+msgid "Overview"
+msgstr ""
+
+msgid "Please fix the errors below."
+msgstr ""
+
+msgid "Please keep it to yourself; anyone holding it can view this report until then."
+msgstr ""
+
+msgid "Position"
+msgstr ""
+
+msgid "Present"
+msgstr ""
+
+msgid "Promotion"
+msgstr ""
+
+msgid "Rating"
+msgstr ""
+
+msgid "Recent activity"
+msgstr ""
+
+msgid "Remarks"
+msgstr ""
+
+msgid "Report card"
+msgstr ""
+
+msgid "Results"
+msgstr ""
+
+msgid "Save school settings"
+msgstr ""
+
+msgid "School settings"
+msgstr ""
+
+msgid "Score grid"
+msgstr ""
+
+msgid "Session"
+msgstr ""
+
+msgid "Show"
+msgstr ""
+
+msgid "Skip to main content"
+msgstr ""
+
+msgid "stored settings"
+msgstr ""
+
+msgid "Students"
+msgstr ""
+
+msgid "Subject"
+msgstr ""
+
+msgid "Subject pass rates"
+msgstr ""
+
+msgid "Subject totals and grades"
+msgstr ""
+
+msgid "Subjects"
+msgstr ""
+
+msgid "Teacher's comment"
+msgstr ""
+
+msgid "Term"
+msgstr ""
+
+msgid "Term average"
+msgstr ""
+
+msgid "This private link expires on"
+msgstr ""
+
+msgid "Total"
+msgstr ""
+
+msgid "Total school days"
+msgstr ""
+
+msgid "Trait"
+msgstr ""

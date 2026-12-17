@@ -1,7 +1,9 @@
 {% extends "eduassess_django/base.html" %}
+{% load i18n %}
 {% block title %}Transcript - {{ student.full_name }} - EduAssess{% endblock %}
 {% block content %}
-<h1>Cumulative transcript &middot; {{ student.full_name }} ({{ student.student_id }})</h1>
+{% include "eduassess_django/_branding_header.html" %}
+<h1>{% trans "Cumulative transcript" %} &middot; {{ student.full_name }} ({{ student.student_id }})</h1>
 <p>
   <a href="{% url 'eduassess:transcript_pdf' student.pk %}">Download PDF</a>
   &middot;
@@ -21,16 +23,19 @@
         <td>{{ subject.grade }}</td></tr>
   {% endfor %}
 </table>
-<p>Term average: {{ entry.average }}
-   {% if entry.position %}&middot; Position: {{ entry.position }}{% endif %}</p>
+<p>{% trans "Term average" %}: {{ entry.average }}
+   {% if entry.position and layout.show_position != False %}&middot; {% trans "Position" %}: {{ entry.position }}{% endif %}</p>
 {% else %}
 <p>No scores recorded for this term.</p>
 {% endif %}
 {% endfor %}
 
 {% if transcript.cumulative_average is not None %}
-<p><strong>Cumulative average: {{ transcript.cumulative_average }}</strong></p>
+<p><strong>{% trans "Cumulative average" %}: {{ transcript.cumulative_average }}</strong></p>
 {% else %}
-<p>No scores recorded yet; no cumulative average.</p>
+<p>{% trans "No scores recorded yet; no cumulative average." %}</p>
+{% endif %}
+{% if layout and layout.footer_text %}
+<footer><p>{{ layout.footer_text }}</p></footer>
 {% endif %}
 {% endblock %}

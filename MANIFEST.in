@@ -3,6 +3,7 @@ recursive-include docs *.md
 recursive-include examples *.md *.py *.csv
 recursive-include tests *.py
 recursive-include eduassess_django templates/eduassess_django/*.html
+recursive-include eduassess_django locale *.po
 global-exclude *.pyc
 global-exclude __pycache__
 prune dist

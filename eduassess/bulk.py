@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .ai import CommentWorkflow
+from .branding import ReportLayout, SchoolBranding
 from .gradebook import StudentResult
 from .domains import ReportCardExtras
 from .models import SubjectScore
@@ -31,12 +32,16 @@ class BulkEntry:
 
     ``scores`` is the optional original ``SubjectScore`` sequence used
     to fill the PDF's CA/exam columns (see ``render_report_card_pdf``).
+    ``branding``/``layout`` optionally override the zip-level values
+    for this one entry.
     """
 
     result: StudentResult
     workflow: CommentWorkflow | None = None
     scores: Sequence[SubjectScore] | None = None
     extras: ReportCardExtras | None = None
+    branding: SchoolBranding | dict | None = None
+    layout: ReportLayout | dict | None = None
 
 
 def _sanitize_filename(student_id: str) -> str:
@@ -73,7 +78,10 @@ def _skip_reason(entry: BulkEntry) -> str | None:
 
 def build_bulk_report_zip(entries: Sequence[BulkEntry],
                           school_name: str = "School",
-                          term: str = "") -> tuple[bytes, dict]:
+                          term: str = "",
+                          branding: SchoolBranding | dict | None = None,
+                          layout: ReportLayout | dict | None = None,
+                          ) -> tuple[bytes, dict]:
     """Build a ZIP of approved report-card PDFs plus ``manifest.json``.
 
     Returns ``(zip_bytes, manifest)`` where manifest is
@@ -81,7 +89,9 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
     [{"student_id", "reason"}], "school_name", "term"}`` -- the same
     dict stored as ``manifest.json`` inside the ZIP. PDF filenames are
     ``<sanitized student_id>.pdf``; duplicates get ``-2``, ``-3`` ...
-    suffixes instead of overwriting each other.
+    suffixes instead of overwriting each other. ``branding``/``layout``
+    are passed through to every PDF (a per-entry value on
+    :class:`BulkEntry` wins); the manifest shape is unchanged.
     """
     included: list[dict] = []
     skipped: list[dict] = []
@@ -100,6 +110,8 @@ def build_bulk_report_zip(entries: Sequence[BulkEntry],
             term=term or getattr(entry.result, "term", ""),
             scores=entry.scores,
             extras=entry.extras,
+            branding=entry.branding if entry.branding is not None else branding,
+            layout=entry.layout if entry.layout is not None else layout,
         )
         pdfs.append((filename, pdf))
         included.append({"student_id": entry.result.student_id,
